@@ -211,7 +211,7 @@ local function build(pc, cfgRef, actions)
     P.cfgRef = cfgRef
 
     -- layout: general block, then the marker table
-    local general = 14
+    local general = 11
     local H = 72 + general * ROW + 34 + #markers.LIST * ROW + 64
 
     -- the panel canvas, centred on screen
@@ -297,14 +297,6 @@ local function build(pc, cfgRef, actions)
     toggle(X, ry, function() return cfg().playerNames end, function(v) cfg().playerNames = v end, "layout")
     ry = row("Players on the compass")
     toggle(X, ry, function() return cfg().compassPlayers end, function(v) cfg().compassPlayers = v end, "layout")
-    ry = row("Live terrain camera (close zoom)")
-    toggle(X, ry, function() return cfg().liveCamera end, function(v) cfg().liveCamera = v end, "zoom")
-    ry = row("Camera look")
-    choice(X, ry, { { "flat", "Flat" }, { "lit", "Lit" } },
-        function() return cfg().cameraLook end, function(v) cfg().cameraLook = v end, "layout")
-    ry = row("Camera detail")
-    choice(X, ry, { { 512, "Low" }, { 1024, "Medium" }, { 2048, "High" } },
-        function() return cfg().cameraRes end, function(v) cfg().cameraRes = v end, "layout")
 
     -- marker table
     y = y + 10

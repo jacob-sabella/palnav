@@ -222,46 +222,6 @@ krl.ImportFileAsTexture2D = function(_, w, path)
     return newObj("Tex:" .. path)
 end
 
--- engine pieces for the live terrain camera; argument counts are strict,
--- as UE4SS is with real UFunctions (5.1 signatures)
-local captureCount, rtMade, camActors = 0, 0, {}
-local function strict(n, name, f)
-    return function(self, ...)
-        calls = calls + 1
-        if select("#", ...) ~= n then error(name .. " expects " .. n .. " args, got " .. select("#", ...)) end
-        return f(self, ...)
-    end
-end
-krl.CreateRenderTarget2D = strict(6, "CreateRenderTarget2D", function(_, w, x, y)
-    rtMade = rtMade + 1
-    return newObj("RT_" .. x)
-end)
-local pixelAlpha = { [7] = 255, [2] = 255 }   -- per capture source
-cvars = { ["r.PostProcessing.PropagateAlpha"] = 0 }
-local ksl = newObj("Default__KismetSystemLibrary")
-ksl.GetConsoleVariableIntValue = function(_, name) calls = calls + 1; return cvars[name] or 0 end
-ksl.ExecuteConsoleCommand = strict(3, "ExecuteConsoleCommand", function(_, w, cmd)
-    local k, v = cmd:match("^(%S+)%s+(%-?%d+)$")
-    if k then cvars[k] = tonumber(v) end
-end)
-krl.ReadRenderTargetPixel = strict(4, "ReadRenderTargetPixel", function()
-    local src = camActors[#camActors] and camActors[#camActors].CaptureComponent2D.CaptureSource
-    -- like the real engine: no alpha unless post-processing keeps it
-    local a = cvars["r.PostProcessing.PropagateAlpha"] == 1 and (pixelAlpha[src] or 255) or 0
-    return { R = 90, G = 120, B = 80, A = a }
-end)
-local gstat = newObj("Default__GameplayStatics")
-gstat.BeginDeferredActorSpawnFromClass = strict(5, "BeginDeferredActorSpawnFromClass", function(_, w, c, tr)
-    local comp = newObj("CaptureComponent2D")
-    comp.CaptureScene = function() calls = calls + 1; captureCount = captureCount + 1 end
-    local a = newObj("SceneCapture2D_" .. (#camActors + 1), { CaptureComponent2D = comp })
-    a.K2_DestroyActor = function(self) self.__valid = false end
-    a.GetWorld = function() return world end
-    camActors[#camActors + 1] = a
-    return a
-end)
-gstat.FinishSpawningActor = strict(2, "FinishSpawningActor", function(_, a) return a end)
-
 -- ---------------------------------------------------------------
 -- UE4SS globals
 -- ---------------------------------------------------------------
@@ -271,8 +231,6 @@ function StaticFindObject(path)
     if path == "/Script/UMG.Default__WidgetBlueprintLibrary" then return wbl end
     if path == "/Script/UMG.Default__WidgetLayoutLibrary" then return wll end
     if path == "/Script/Engine.Default__KismetRenderingLibrary" then return krl end
-    if path == "/Script/Engine.Default__GameplayStatics" then return gstat end
-    if path == "/Script/Engine.Default__KismetSystemLibrary" then return ksl end
     if path:find("^/Game/") then return newObj("Tex:" .. path) end
     if path == "/Script/Pal.EPalLocationType" then return ltypeEnum end
     return class(path)
@@ -459,6 +417,15 @@ do
     c.range = r0; step(2)
 end
 
+-- zoom goes down to rangeMin (20 m), blurry or not
+do
+    local c = config.values
+    local r0 = c.range
+    for _ = 1, 40 do binds.PAGE_UP(); step(1) end
+    assert(math.abs(c.range - 20) < 0.01, "closest zoom should be 20 m, got " .. c.range)
+    c.range = r0; step(1)
+end
+
 -- hover: point at a drawn icon, the tooltip lists it
 do
     step(3)
@@ -572,12 +539,12 @@ do
         b.__hovered = false
     end
     -- buttons: move, close, 6 steppers (x2), shape (x2), rotate, menus = 18,
-    -- names 19, compass 20, camera toggle 21, look 22-23, detail 24-26;
+    -- player names 19, compass 20;
     -- then seven per marker type in markers.LIST order
     local LIST = require("markers").LIST
     local function markerBtn(id, which)
         for k, c in ipairs(LIST) do
-            if c.id == id then return 26 + (k - 1) * 7 + which end
+            if c.id == id then return 20 + (k - 1) * 7 + which end
         end
     end
     local cfgv = function() return require("config").values end
@@ -635,67 +602,10 @@ do
     assert(clash, "a game binding on F11 should be reported")
 end
 
--- live terrain camera: off by default; on, it spawns one capture actor,
--- captures on demand only, lets you zoom closer, and goes away when off
-do
-    local c = config.values
-    assert(#camActors == 0, "the camera must not exist while switched off")
-    c.liveCamera = true; c.range = 25; config.clamp()
-    assert(c.range == 25, "with the camera on, 25 m zoom should be allowed, got " .. c.range)
-    local cap0 = captureCount
-    step(30, 0.033, true)   -- walking
-    assert(#camActors == 1 and camActors[1].__valid, "camera actor should be spawned once")
-    assert(captureCount > cap0, "the camera should capture")
-    local walking = captureCount - cap0
-    assert(cvars["r.PostProcessing.PropagateAlpha"] == 1, "camera on should keep alpha in renders")
-    local cam = camActors[1].CaptureComponent2D
-    assert(cam.ProjectionType == 1 and cam.bCaptureEveryFrame == false, "camera must be ortho, on demand")
-    assert(cam.CaptureSource == 7, "flat look should capture base colour")
-    local strip = render.state.strips[1].c
-    assert(strip and strip.vis ~= 1, "the camera image should show on the map")
-    local s0 = captureCount
-    step(60)                -- standing still for 2 s
-    io.stderr:write(string.format("camera: %d captures in 1 s walking, %d in 2 s standing\n",
-        walking, captureCount - s0))
-    assert(captureCount - s0 <= 1, "standing still should not keep capturing")
-    -- zoomed out past its range: idle and hidden
-    c.range = 900; s0 = captureCount
-    step(20)
-    assert(captureCount == s0, "zoomed out, the camera should idle")
-    assert(strip.vis == 1, "zoomed out, the camera image should hide")
-    -- a look that draws transparent falls back to the other one
-    c.range = 25
-    c.liveCamera = false; step(2); c.liveCamera = true
-    pixelAlpha[7] = 0
-    step(40, 0.033, true)
-    local last = camActors[#camActors]
-    assert(last.__valid and last.CaptureComponent2D.CaptureSource == 2,
-        "flat drawing transparent should fall back to lit")
-    -- both transparent: the camera turns itself off, the floor comes back
-    pixelAlpha[2] = 0
-    c.liveCamera = false; step(2); c.liveCamera = true
-    step(40, 0.033, true)
-    assert(not camActors[#camActors].__valid, "both looks transparent: camera should be gone")
-    local r0 = c.range
-    binds.PAGE_UP(); step(2)
-    -- switching off and on retries
-    pixelAlpha[7], pixelAlpha[2] = 255, 255
-    c.liveCamera = false; step(2); c.liveCamera = true
-    step(40, 0.033, true)
-    assert(camActors[#camActors].__valid, "toggling the camera should retry after a failure")
-    -- switched off: actor destroyed, zoom floor back
-    c.liveCamera = false; c.range = 25
-    step(3)
-    assert(not camActors[#camActors].__valid, "switching off should destroy the camera")
-    assert(cvars["r.PostProcessing.PropagateAlpha"] == 0, "camera off should put the setting back")
-    config.clamp()
-    assert(c.range >= c.rangeMin, "zoom floor should return with the camera off")
-end
-
 -- hot reload: a second copy of the mod must remove the first one's widget
 local oldWidget = render.state.widget
 assert(shared["PalNav.Widget"] == oldWidget, "widget not shared")
-for _, m in ipairs({ "main", "render", "sources", "config", "edit", "options", "map", "guard", "panel", "markers", "uistate", "camera" }) do
+for _, m in ipairs({ "main", "render", "sources", "config", "edit", "options", "map", "guard", "panel", "markers", "uistate" }) do
     package.loaded[m] = nil
 end
 local removed = false

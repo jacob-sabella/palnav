@@ -22,7 +22,7 @@ M.defaults = {
 
     -- zoom: metres from the player to the map edge
     range            = 220,
-    rangeMin         = 60,      -- also limited by the map texture's sharpness
+    rangeMin         = 20,      -- closest zoom; the map picture is soft below ~300 m
     rangeMax         = 8000,    -- most of the island from the middle
     zoomStep         = 1.25,    -- multiplier per zoom key press
 
@@ -37,14 +37,6 @@ M.defaults = {
     northMarker      = true,
     scaleLabel       = true,
     viewCone         = true,
-    -- live terrain camera (close zooms): a top-down render of the real
-    -- world instead of the world map picture
-    liveCamera       = false,
-    cameraMaxRange   = 500,     -- used at this zoom (metres to edge) and closer
-    cameraRes        = 1024,    -- 512, 1024 or 2048 pixels square
-    cameraHz         = 8,       -- most captures per second
-    cameraLook       = "flat",  -- flat: surface colours, no lighting; lit: as in game
-
     playerNames      = true,    -- names next to other players on the map
     compassPlayers   = true,    -- other players on the game's compass bar
     compassScale     = 2.68,    -- compass UI units per degree (measured, 1080p)
@@ -225,7 +217,7 @@ function M.clamp()
     lim("size", 80, 2000)
     lim("rangeMin", 5, 100000)
     lim("rangeMax", v.rangeMin, 200000)
-    lim("range", v.liveCamera and math.min(v.rangeMin, 10) or v.rangeMin, v.rangeMax)
+    lim("range", v.rangeMin, v.rangeMax)
     lim("zoomStep", 1.01, 4)
     lim("opacity", 0.05, 1)
     lim("mapOpacity", 0, 1)
@@ -249,10 +241,6 @@ function M.clamp()
         v.corner = M.defaults.corner
     end
     if v.shape ~= "round" and v.shape ~= "square" then v.shape = M.defaults.shape end
-    if v.cameraRes ~= 512 and v.cameraRes ~= 1024 and v.cameraRes ~= 2048 then v.cameraRes = 1024 end
-    if v.cameraLook ~= "flat" and v.cameraLook ~= "lit" then v.cameraLook = "flat" end
-    lim("cameraHz", 1, 30)
-    lim("cameraMaxRange", 50, 3000)
     -- markers: every type present and every field sane
     if type(v.markers) ~= "table" then v.markers = markers.defaults() end
     for _, c in ipairs(markers.LIST) do

@@ -26,7 +26,7 @@ local SCHEMA_OPTIONS = {
       choices = { { value = "round", label = "Round" }, { value = "square", label = "Square" } } },
     onOff("rotate", "Rotate with camera", "Your view always points up"),
     slider("size", "Size", 120, 900, 10),
-    slider("range", "Zoom (metres to edge)", 10, 8000, 10, "Page Up / Page Down also zoom"),
+    slider("range", "Zoom (metres to edge)", 20, 8000, 10, "Page Up / Page Down also zoom"),
     slider("opacity", "Opacity", 0.1, 1.0, 0.05),
     slider("mapOpacity", "Terrain opacity", 0.0, 1.0, 0.05),
     slider("iconScale", "Icon size", 0.5, 3.0, 0.1),

@@ -14,7 +14,7 @@ Besides you and the way you're facing, it can show the following.
 
 Map-wide markers come from the game's own world map data, so they show up however far away they are. Each marker type has its own switch, range and size. Anything that's in range but off the map can sit on the rim with its distance next to it.
 
-The map is round or square, and either turns with the camera or stays north-up. It zooms out to 8 km. Zooming in stops where the world map picture starts to blur, which is a few hundred metres depending on map size. With the live terrain camera on it goes down to 10 m.
+The map is round or square, and either turns with the camera or stays north-up. It zooms from 8 km out to 20 m in. The ground is the game's world map picture, so below a few hundred metres it gets blurry.
 
 This is early. It works in my game, but there will be rough edges. If something breaks, open an issue and attach `UE4SS.log`.
 
@@ -57,7 +57,7 @@ Other players also show up on the game's compass bar at the top of the screen, w
 
 ## Settings
 
-Press F11. The top half covers map size, zoom, icon and text size, opacity, how many pals to draw at most, shape, rotation, hiding in menus and the live camera. Below that is a row per marker type.
+Press F11. The top half covers map size, zoom, icon and text size, opacity, how many pals to draw at most, shape, rotation and hiding in menus. Below that is a row per marker type.
 
 - Show turns it on or off.
 - Range is how far from you, in metres, it's shown. "Any" means any distance.
@@ -69,21 +69,9 @@ Changes apply straight away and are saved when you close the panel.
 
 Everything is also in `<Palworld>/Mods/PalNav.settings.lua`, which gets created the first time you run it. Colours and update rates are only in there. You can edit it while the game is running and press F10 to load it. It lives outside the mod's folder, so updating PalNav keeps your settings.
 
-## Live terrain camera
-
-This is off by default and you turn it on in F11.
-
-At close zoom (500 m to the edge and closer), a camera above you renders the actual world looking straight down. The ground stays sharp down to 10 m, where the world map picture is a blur.
-
-It only renders when you move or zoom, at most 8 times a second, and not at all while you stand still. Zoomed further out it goes back to the world map picture and stops rendering.
-
-Flat shows plain ground colours with no lighting, which is the cheapest and looks the same day and night. Lit shows the world the way you see it in game. Detail sets the render size to 512, 1024 or 2048 pixels.
-
-I'd call this part experimental. From above you might see roofs or tree tops instead of what's under them, and caves look odd. If it can't start on your setup it turns itself off and writes the reason to the log.
-
 ## Performance
 
-When nothing is changing, PalNav makes a handful of game calls a frame. Pals are checked on a schedule and capped by the "most pals shown" setting. World markers are read about once a second, and anything that needs a slow game call is cached. The terrain camera costs nothing until you turn it on.
+When nothing is changing, PalNav makes a handful of game calls a frame. Pals are checked on a schedule and capped by the "most pals shown" setting. World markers are read about once a second, and anything that needs a slow game call is cached.
 
 ## Troubleshooting
 

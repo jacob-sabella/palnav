@@ -469,17 +469,13 @@ function M.build(pc, cfg, dir)
                     pcall(rClip, panel)
                     local ir = add(panel, new("Image"), 0)
                     brush(ir, S.terrainTex)
-                    local ci = add(panel, new("Image"), 1)   -- live camera
-                    show(ci, false)
-                    S.strips[i] = { p = pr, i = ir, c = ci, g = g }
+                    S.strips[i] = { p = pr, i = ir, g = g }
                 end
             end
         else
             local ir = add(frameW, new("Image"), 1)
             brush(ir, S.terrainTex)
-            local ci = add(frameW, new("Image"), 2)
-            show(ci, false)
-            S.strips[1] = { p = nil, i = ir, c = ci, g = nil }
+            S.strips[1] = { p = nil, i = ir, g = nil }
         end
     end
 
@@ -1031,27 +1027,6 @@ function M.update(cfg, src, now)
                 angle(ir, rot)
             end
             show(ir, inside)
-        end
-    end
-
-    -- live camera over the terrain (close zooms only, when switched on)
-    local cam = src.camera
-    for _, st in ipairs(S.strips) do
-        local ci = st.c
-        if ci then
-            if cam then
-                if ci.tex ~= cam.rt then
-                    if pcall(function() ci.w:SetBrushResourceObject(cam.rt) end) then ci.tex = cam.rt end
-                end
-                local side = cam.width * scale
-                local dx, dy = map.delta(cam.x, cam.y, px, py, scale)
-                dx, dy = map.rotate(dx, dy, rot)
-                local cx, cy = half + OX + dx, half + OY + dy
-                rect(ci, cx - side / 2 - st.x0, cy - side / 2 - st.y0, side, side)
-                if rot ~= 0 or ci.a ~= 0 then pivot(ci, 0.5, 0.5); angle(ci, rot) end
-                tint(ci, WHITE, cfg.mapOpacity)
-            end
-            show(ci, cam ~= nil)
         end
     end
 
