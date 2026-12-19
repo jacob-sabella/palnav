@@ -27,6 +27,15 @@ local function rK2Pawn(pc) return pc:K2_GetPawn() end
 local function rLoc(a) local v = a:K2_GetActorLocation(); return v.X, v.Y, v.Z end
 local function rCtrlYaw(pc) return pc:GetControlRotation().Yaw end
 local function rActorYaw(a) return a:K2_GetActorRotation().Yaw end
+-- a player's display name: PlayerState:GetPlayerName() (an FString), or
+-- the replicated PlayerNamePrivate as a fallback
+local function rPlayerName(a)
+    local ps = a.PlayerState
+    local ok, n = pcall(function() return ps:GetPlayerName() end)
+    if not ok or n == nil then n = ps.PlayerNamePrivate end
+    if type(n) ~= "string" then n = n:ToString() end
+    return n
+end
 local function rName(o) return o:GetFName():ToString() end
 local function rIsA(o, c) return o:IsA(c) end
 local function rFriend(a, b) return a:IsFriend(b) end
@@ -149,6 +158,21 @@ end
 -- reset on teleport, fast travel, world change
 -- -------------------------------------------------------------------
 local palCache = {}   -- actor name -> { kind, at }
+local playerNames = {} -- actor name -> display name, or { retry = time }
+
+-- read once per player; a failed read is retried every few seconds
+local function playerName(a, name, now)
+    local n = playerNames[name]
+    if type(n) == "string" then return n end
+    if n and now < n.retry then return nil end
+    local v = guard.get(rPlayerName, a)
+    if type(v) == "string" and v ~= "" then
+        playerNames[name] = v
+        return v
+    end
+    playerNames[name] = { retry = now + 3.0 }
+    return nil
+end
 local lastPos = {}    -- actor name -> { x, y } from the previous scan
 
 function M.onTeleport(now)
@@ -324,7 +348,8 @@ function M.scanCharacters(now, cfg)
                     if kind == "player" then
                         if d2 <= R2.player then
                             players[#players + 1] = { x = x, y = y,
-                                yaw = guard.get(rActorYaw, a) or 0 }
+                                yaw = guard.get(rActorYaw, a) or 0,
+                                name = playerName(a, name, now) }
                         end
                     elseif kind ~= "npc" and kind ~= "pending" and d2 <= (R2[kind] or -1) then
                         count = count + 1
@@ -385,7 +410,6 @@ local function rType(o) return o:GetType() end
 local function rPtLoc(o) local v = o:GetLocation(); return v.X, v.Y end
 local function rAddr(o) return o:GetAddress() end
 local function rClassName(o) return o:GetClass():GetFName():ToString() end
-local function rTarget(o) local v = o["Target Location"]; return v.X, v.Y end
 
 local typeNames = nil       -- EPalLocationType value -> "CustomMarker", or false
 local pointCache = {}       -- address/name -> { cat, x, y, at, seen }
@@ -518,22 +542,6 @@ local function scanActors(className)
     return out
 end
 
--- custom markers as the compass shows them (MIT lansbe/palworld-mod-minimap)
-local function scanCompassMarkers()
-    local list = guard.get(FindAllOf, "WBP_IngameCompass_CustomMarker_C")
-    local out = {}
-    if type(list) == "table" then
-        for _, w in ipairs(list) do
-            if guard.alive(w) then
-                local ok, x, y = pcall(rTarget, w)
-                if ok and type(x) == "number" and x == x and not (x == 0 and y == 0) then
-                    out[#out + 1] = { x = x, y = y }
-                end
-            end
-        end
-    end
-    return out
-end
 
 -- -------------------------------------------------------------------
 -- custom markers, guild markers, bases: kept outside location points
@@ -741,12 +749,15 @@ function M.scanStatic(now, cfg)
         for _, c in ipairs(markers.LIST) do
             if c.src ~= "chars" and cfg.markers[c.id].show
                and (not static[c.id] or #static[c.id] == 0) then
+                -- Only actor scans. Custom markers have no fallback on
+                -- purpose: reading the compass's marker widgets crashed the
+                -- game when a marker was removed (the widget was being torn
+                -- down), and the game's own marker list covers them.
                 local useActor = c.actor ~= nil
-                local useCompass = c.id == "custom"
-                if useActor or useCompass then
+                if useActor then
                     if now >= (M.actorNext[c.id] or 0) then
                         M.actorNext[c.id] = now + math.max(cfg.staticInterval, c.every or 8)
-                        local l = useActor and scanActors(c.actor) or scanCompassMarkers()
+                        local l = scanActors(c.actor)
                         M.static[c.id] = l
                         if cfg.debug then guard.log(string.format("fallback %s: %d", c.id, #l)) end
                     end
