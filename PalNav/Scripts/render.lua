@@ -19,7 +19,7 @@
 -- horizontal strips, each a clipped CanvasPanel as wide as the circle at
 -- that height, each holding its own copy of the terrain quad. Strip heights
 -- are chosen so every strip corner lands inside the bezel band (radius
--- 1.0 .. 1.055 of the map) and no gap opens inside the circle, so the bezel
+-- 1.0 .. 1.04 of the map) and no gap opens inside the circle, so the bezel
 -- hides the stair-step completely. Same idea as PalMiniMap 2.x (MIT).
 --
 -- PERFORMANCE. Each widget property is cached and only written when it
@@ -48,9 +48,9 @@ M.GAME_TEX = {
     alpha   = ui("T_icon_compass_boss"),
 }
 
-local RING_INNER = 0.905   -- ring.png inner edge, fraction of its half-size
+local RING_INNER = 0.93    -- ring.png inner edge, fraction of its half-size
 local DISC_EDGE  = 0.93    -- disc.png edge, fraction of its half-size
-local STRIP_R    = 1.04    -- strip corners reach this far (x map radius)
+local STRIP_R    = 1.03    -- strip corners reach this far (x map radius); band ends at 1.04
 
 local S = { built = false }
 M.state = S
@@ -186,6 +186,24 @@ local function gameTexture(path)
     return nil
 end
 
+-- The terrain is one texture magnified across the map, so which mip level
+-- is resident decides sharp versus mush. Pin the full chain and skip the
+-- streaming bias (same fix as PalMiniMap 2.x, MIT). Only for the map:
+-- doing it to icons would waste VRAM on texels that get scaled away.
+local function rPinMips(t)
+    t.bForceMiplevelsToBeResident = true
+    t.bIgnoreStreamingMipBias = true
+end
+local function rGlobalPin(t) t.bGlobalForceMipLevelsToBeResident = true end
+local function rTrilinear(t) t.Filter = 2 end
+local function rSizeX(t) return t:Blueprint_GetSizeX() end
+
+local function pinTexture(t)
+    pcall(rPinMips, t)
+    pcall(rGlobalPin, t)
+    pcall(rTrilinear, t)
+end
+
 local function fileTexture(name, dir, world)
     if not dir then return nil end
     local lib = cls("/Script/Engine.Default__KismetRenderingLibrary")
@@ -296,6 +314,8 @@ function M.build(pc, cfg, dir)
     S.tex = {}
     for k, p in pairs(M.GAME_TEX) do S.tex[k] = gameTexture(p) end
     S.terrainTex = gameTexture(map.texture)
+    if S.terrainTex then pinTexture(S.terrainTex) end
+    S.tpm, S.sizeTries = nil, 0
     for _, f in ipairs({ "ring", "dot", "badge", "arrow", "cone", "disc", "handle" }) do
         S.tex[f] = fileTexture(f .. ".png", dir, world)
     end
@@ -367,10 +387,10 @@ function M.build(pc, cfg, dir)
     end
 
     -- labels
-    S.north = newText(frameW, 70, 13)
+    S.north = newText(frameW, 70, 10)
     text(S.north, "N")
     pcall(rAlign, S.north and S.north.s, 0.5, 0.5)
-    S.scale = newText(frameW, 70, 10)
+    S.scale = newText(frameW, 70, 8)
     pcall(rAlign, S.scale and S.scale.s, 0.5, 1.0)
 
     -- edit handles
@@ -386,7 +406,9 @@ function M.build(pc, cfg, dir)
     S.hint = newText(root, 5, 11)
     show(S.hint, false)
 
-    guard.get(function() widget:AddToViewport(5) end)
+    -- below the game's HUD (z 0), so quest trackers and prompts always
+    -- draw over the map rather than under it
+    guard.get(function() widget:AddToViewport(-10) end)
     S.wvis = nil
     S.built = true
     S.layoutKey = nil
@@ -525,6 +547,13 @@ function M.applyLayout(cfg, force)
     color({ 0.6, 0.95, 1.0 }, 1.0); pcall(rTextColor, S.hint and S.hint.w)
 end
 
+-- closest zoom (metres to edge) before the map texture is magnified more
+-- than 1.6x; nil until the texture size is known
+function M.minRange(cfg)
+    if not S.tpm then return nil end
+    return radius(cfg) / (1.6 * S.tpm)
+end
+
 -- -------------------------------------------------------------------
 -- per-frame update
 -- -------------------------------------------------------------------
@@ -550,7 +579,7 @@ local function put(tex, cx, cy, sz, ang, col, alpha, badge, badgeCol)
     if not e.on then show(fg, true); e.on = true end
     if badge and S.tex.badge then
         local bg = e.bg
-        local bs = sz * 1.45
+        local bs = sz * 1.3
         brush(bg, S.tex.badge)
         size(bg, bs, bs)
         pos(bg, cx - bs / 2, cy - bs / 2)
@@ -589,6 +618,17 @@ function M.update(cfg, src, now)
     local scale = r / (cfg.range * 100)          -- UI units per world unit
     local rot = cfg.rotate and -p.yaw or 0
     local px, py = p.x, p.y
+
+    -- learn how far the map texture can be magnified before it turns to mush
+    if S.terrainTex and not S.tpm and S.sizeTries < 5 then
+        S.sizeTries = S.sizeTries + 1
+        local sx = guard.get(rSizeX, S.terrainTex)
+        if type(sx) == "number" and sx > 0 then
+            S.tpm = sx / (map.span() / 100)   -- map texels per metre
+            guard.log(string.format("map texture %d px wide: %.2f texels/m, sharpest zoom %d m at size %d",
+                sx, S.tpm, math.floor(M.minRange(cfg)), cfg.size))
+        end
+    end
 
     -- terrain
     if #S.strips > 0 then
@@ -639,7 +679,7 @@ function M.update(cfg, src, now)
                 put(tex, half + dx, half + dy, poi, 0, col, 1.0, true, col)
             elseif cfg.edgeClamp then
                 local cx, cy = clampTo(dx, dy, poiLim, round)
-                put(tex, half + cx, half + cy, poi * 0.8, 0, col, 0.7, true, col)
+                put(tex, half + cx, half + cy, poi * 0.8, 0, col, 0.55, true, col)
             end
         end
     end
@@ -661,9 +701,12 @@ function M.update(cfg, src, now)
         local dx, dy = map.delta(x, y, px, py, scale)
         dx, dy = map.rotate(dx, dy, rot)
         if q.kind == "alpha" then
-            local cx, cy, pinned = clampTo(dx, dy, r - alphaSz * 0.75, round)
-            put(markerTex("alpha"), half + cx, half + cy, alphaSz, 0,
-                cfg.colorAlphaPal, pinned and 0.7 or 1.0, true, cfg.colorAlphaPal)
+            local lim = r - alphaSz * 0.7
+            if cfg.pinPlayers or cull(dx, dy, lim, round) then
+                local cx, cy, pinned = clampTo(dx, dy, lim, round)
+                put(markerTex("alpha"), half + cx, half + cy, alphaSz, 0,
+                    cfg.colorAlphaPal, pinned and 0.6 or 1.0, true, cfg.colorAlphaPal)
+            end
         elseif cull(dx, dy, palLim, round) then
             put(S.tex.dot, half + dx, half + dy, dot, 0, pc[q.kind], 1.0, false)
         end
@@ -675,9 +718,12 @@ function M.update(cfg, src, now)
         local q = src.players[i]
         local dx, dy = map.delta(q.x, q.y, px, py, scale)
         dx, dy = map.rotate(dx, dy, rot)
-        local cx, cy, pinned = clampTo(dx, dy, r - mem * 0.6, round)
-        put(S.tex.arrow, half + cx, half + cy, mem, q.yaw + rot,
-            cfg.colorOtherPlayer, pinned and 0.75 or 1.0, false)
+        local lim = r - mem * 0.6
+        if cfg.pinPlayers or cull(dx, dy, lim, round) then
+            local cx, cy, pinned = clampTo(dx, dy, lim, round)
+            put(S.tex.arrow, half + cx, half + cy, mem, q.yaw + rot,
+                cfg.colorOtherPlayer, pinned and 0.6 or 1.0, false)
+        end
     end
 
     -- hide what is left of the pool
@@ -726,12 +772,12 @@ function M.update(cfg, src, now)
     end
 end
 
-function M.toast(msg, now)
+function M.toast(msg, now, seconds)
     if not S.toast then return end
     text(S.toast, msg)
     show(S.toast, true)
     opacity(S.toast, 1.0)
-    S.toastUntil = now + 1.6
+    S.toastUntil = now + (seconds or 1.6)
 end
 
 -- whole-widget visibility; in edit mode children may take the mouse

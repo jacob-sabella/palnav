@@ -284,7 +284,7 @@ function M.scanCharacters(now, cfg)
                             players[#players + 1] = { x = x, y = y,
                                 yaw = guard.get(rActorYaw, a) or 0 }
                         end
-                    elseif kind ~= "npc" and d2 <= maxD2 then
+                    elseif kind ~= "npc" and (d2 <= maxD2 or (kind == "alpha" and d2 <= maxD2 * 16)) then
                         local want = (kind == "wild" and cfg.showWildPals)
                             or (kind == "rare" and cfg.showWildPals)
                             or (kind == "own" and cfg.showOwnPals)
@@ -303,9 +303,13 @@ function M.scanCharacters(now, cfg)
     end
     for k = count + 1, #palScratch do palScratch[k] = nil end
 
-    -- nearest first, capped
+    -- nearest first, capped; alphas always make the cut
     if count > cfg.maxPalIcons then
-        table.sort(palScratch, function(p, q) return p.d2 < q.d2 end)
+        table.sort(palScratch, function(p, q)
+            local pa, qa = p.kind == "alpha", q.kind == "alpha"
+            if pa ~= qa then return pa end
+            return p.d2 < q.d2
+        end)
         count = cfg.maxPalIcons
     end
     local seen = {}

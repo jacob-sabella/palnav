@@ -93,41 +93,29 @@ def gradient(t):
 
 
 def ring(x, y):
-    """round bezel: transparent centre, glowing gradient ring, soft outer glow.
-    Its inner edge is the visible edge of the round map, so it must also
-    cover the stair-step of the terrain strips underneath (about 2.5% of
-    the radius)."""
+    """round bezel: transparent centre, slim glowing gradient ring.
+    Its inner edge (0.93 of the half-size) is the visible edge of the map
+    and must cover the stair-step of the terrain strips (render.lua keeps
+    every strip corner within 1.03 x the map radius, inside the band)."""
     dx, dy = x - 0.5, y - 0.5
     r = math.hypot(dx, dy) * 2  # 0 centre, 1 at the image edge
     ang = (math.atan2(dx, -dy) / (2 * math.pi)) % 1.0
     col = gradient(ang)
-    inner, outer = 0.905, 0.955
+    inner, outer = 0.93, 0.968
     out = (0, 0, 0, 0)
-    # outer glow
-    if r > outer:
-        g = max(0.0, 1 - (r - outer) / 0.045)
-        out = (*col, 0.55 * g * g)
-    # the band itself, with a bright core line
-    if inner <= r <= outer:
+    if r > outer:                       # soft outer glow
+        g = max(0.0, 1 - (r - outer) / 0.032)
+        out = (*col, 0.45 * g * g)
+    if inner <= r <= outer:             # the band, with a bright core line
         t = (r - inner) / (outer - inner)
-        core = math.exp(-((t - 0.55) ** 2) / 0.02)
-        c = lerp(lerp(DARK, col, 0.85), (1, 1, 1), 0.35 * core)
+        core = math.exp(-((t - 0.5) ** 2) / 0.03)
+        c = lerp(lerp(DARK, col, 0.9), (1, 1, 1), 0.3 * core)
         out = (*c, 1.0)
-    # thin dark line on the inside for contrast against bright terrain
-    if inner - 0.012 <= r < inner:
-        out = (*DARK, 0.9)
-    # inner glow falling into the map
-    if inner - 0.07 < r < inner - 0.012:
-        g = 1 - (inner - 0.012 - r) / 0.058
-        out = (*col, 0.28 * g * g)
-    # cardinal ticks on the band
-    for k in range(4):
-        a = k * math.pi / 2
-        tx, ty = math.sin(a), -math.cos(a)
-        along = dx * 2 * tx + dy * 2 * ty
-        across = abs(dx * 2 * ty - dy * 2 * tx)
-        if inner - 0.05 < along < outer and across < 0.012:
-            out = (1, 1, 1, 0.95)
+    if inner - 0.008 <= r < inner:      # hairline for contrast on bright terrain
+        out = (*DARK, 0.85)
+    if inner - 0.045 < r < inner - 0.008:  # faint inner glow
+        g = 1 - (inner - 0.008 - r) / 0.037
+        out = (*col, 0.18 * g * g)
     return out
 
 
@@ -265,7 +253,7 @@ def thumbnail(x, y):
     mx, my = (x - 0.5) / 0.7 + 0.5, (y - 0.42) / 0.7 + 0.5
     if 0 <= mx <= 1 and 0 <= my <= 1:
         r = math.hypot(mx - 0.5, my - 0.5) * 2
-        if r < 0.905:
+        if r < 0.93:
             base = over((*DARK, 0.85), base)
         base = over(ring(mx, my), base)
         ax, ay = (mx - 0.5) / 0.22 + 0.5, (my - 0.5) / 0.22 + 0.5

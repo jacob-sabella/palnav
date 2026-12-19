@@ -71,8 +71,12 @@ end
 
 local function zoom(f)
     cfg.range = cfg.range * f
+    config.clamp()
+    local floor = render.minRange(cfg)
+    local limit = false
+    if floor and cfg.range < floor then cfg.range = floor; limit = true end
     changed("range")
-    toast("Zoom " .. rangeText())
+    toast(limit and ("Closest zoom: " .. rangeText()) or ("Zoom " .. rangeText()))
 end
 
 local function currentPC()
@@ -202,8 +206,17 @@ local function tick()
     end
     map.calibrate(now)
 
+    local floor = render.minRange(cfg)
+    if floor and cfg.range < floor - 0.5 then cfg.range = floor end
+
     render.update(cfg, sources, now)
     setShown(true)
+
+    if not cfg.welcomed and cfg.toasts then
+        cfg.welcomed = true
+        dirty()
+        render.toast("PalNav  -  F7 move & resize  /  PgUp PgDn zoom  /  F6 hide", now, 7)
+    end
 
     if saveAt and now >= saveAt and not edit.active then
         config.save(); saveAt = nil

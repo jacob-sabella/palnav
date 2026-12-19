@@ -14,14 +14,14 @@ M.defaults = {
 
     -- placement: which screen corner the map hangs from, and the gap from
     -- that corner in UI units (1080p-relative; the game's DPI scale applies)
-    corner           = "TR",    -- TL, TR, BL, BR
-    offsetX          = 24,
-    offsetY          = 24,
-    size             = 280,     -- side of the square map, UI units
+    corner           = "TL",    -- TL, TR, BL, BR (top-left is empty in the stock HUD)
+    offsetX          = 28,
+    offsetY          = 52,
+    size             = 240,     -- side of the map, UI units
 
     -- zoom: metres from the player to the map edge
-    range            = 120,
-    rangeMin         = 30,
+    range            = 220,
+    rangeMin         = 60,      -- also limited by the map texture's sharpness
     rangeMax         = 2000,
     zoomStep         = 1.25,    -- multiplier per zoom key press
 
@@ -37,10 +37,11 @@ M.defaults = {
     toasts           = true,    -- short confirmations when you change something
 
     iconScale        = 1.0,     -- every marker
-    playerIconSize   = 26,
-    poiIconSize      = 22,
-    palDotSize       = 9,
-    edgeClamp        = true,    -- pin off-map points of interest to the rim
+    playerIconSize   = 22,
+    poiIconSize      = 15,
+    palDotSize       = 6,
+    edgeClamp        = false,   -- pin off-map landmarks to the rim
+    pinPlayers       = true,    -- keep other players and alphas on the rim when far
 
     -- marker categories
     showPlayers      = true,
@@ -53,8 +54,8 @@ M.defaults = {
     showTowers       = true,
     showEnemyCamps   = false,
 
-    palRange         = 150,     -- metres; pals further than this are skipped
-    maxPalIcons      = 60,
+    palRange         = 90,      -- metres; pals further than this are skipped
+    maxPalIcons      = 30,
 
     -- colours (R, G, B, 0..1). Synthwave by default.
     colorWildPal     = { 1.00, 0.50, 0.22 },  -- sunset orange
@@ -78,8 +79,19 @@ M.defaults = {
     palInterval      = 0.25,
     staticInterval   = 8.0,
 
+    welcomed         = false,   -- the first-run hint has been shown
     debug            = false,
 }
+
+-- Values that were defaults in earlier versions. A settings file from
+-- before only-changed-values saving holds every key, so a value equal to
+-- its old default is treated as "never changed" and the new default wins.
+local OLD_DEFAULTS = {
+    corner = "TR", offsetX = 24, offsetY = 24, size = 280, range = 120, rangeMin = 30,
+    playerIconSize = 26, poiIconSize = 22, palDotSize = 9, edgeClamp = true,
+    palRange = 150, maxPalIcons = 60, mapOpacity = 0.95, backdropOpacity = 0.85,
+}
+M.SETTINGS_VERSION = 2
 
 M.values = {}
 
@@ -146,8 +158,10 @@ function M.load()
         if chunk then
             local ok, t = pcall(chunk)
             if ok and type(t) == "table" then
+                local old = (tonumber(t.settingsVersion) or 1) < M.SETTINGS_VERSION
                 for k, x in pairs(t) do
-                    if M.defaults[k] ~= nil and sameType(x, M.defaults[k]) then
+                    if M.defaults[k] ~= nil and sameType(x, M.defaults[k])
+                       and not (old and OLD_DEFAULTS[k] == x) then
                         v[k] = x
                     end
                 end
@@ -226,15 +240,37 @@ local function serialize(x)
     return tostring(x)
 end
 
+local function same(a, b)
+    if type(a) == "table" and type(b) == "table" then
+        if #a ~= #b then return false end
+        for i = 1, #a do if math.abs(a[i] - b[i]) > 1e-4 then return false end end
+        return true
+    end
+    if type(a) == "number" and type(b) == "number" then return math.abs(a - b) < 1e-4 end
+    return a == b
+end
+
+-- Only values that differ from the defaults are written, so improved
+-- defaults in a new version still reach you. Every other setting is
+-- listed below them as a comment, ready to uncomment.
 function M.save()
     local lines = {
         "-- PalNav settings. Edit while the game runs, then press F10 to reload.",
-        "-- Delete a line to go back to its default.",
+        "-- Only your changes are active; uncomment a default to change it.",
         "return {",
+        string.format("    settingsVersion = %d,", M.SETTINGS_VERSION),
     }
+    local rest = {}
     for _, k in ipairs(ORDER) do
-        lines[#lines + 1] = string.format("    %s = %s,", k, serialize(M.values[k]))
+        if same(M.values[k], M.defaults[k]) then
+            rest[#rest + 1] = string.format("    -- %s = %s,", k, serialize(M.defaults[k]))
+        else
+            lines[#lines + 1] = string.format("    %s = %s,", k, serialize(M.values[k]))
+        end
     end
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "    -- defaults:"
+    for _, l in ipairs(rest) do lines[#lines + 1] = l end
     lines[#lines + 1] = "}"
     local f, err = io.open(M.path, "w")
     if not f then
