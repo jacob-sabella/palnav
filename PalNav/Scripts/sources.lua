@@ -788,52 +788,45 @@ local function fname(n)
     return ok and v or nil
 end
 
--- Which quest is tracked, live. The local save's TrackingQuestId turned
--- out to be stale, so first ask the quest manager: any getter it has with
--- "Track" in the name is found once (logged) and called.
-local trackGetter = nil      -- function name, false when none
-local function findTrackGetter(qm)
-    local names = {}
-    pcall(function()
-        qm:GetClass():ForEachFunction(function(f)
-            local n = f:GetFName():ToString()
-            if n:find("Track") then names[#names + 1] = n end
-        end)
-    end)
-    table.sort(names)
-    guard.log("quest manager functions with Track: " .. (#names > 0 and table.concat(names, ", ") or "none"))
-    for _, n in ipairs(names) do
-        if n:find("^Get") and (n:find("QuestId") or n:find("QuestID")) then return n end
-    end
-    return false
+-- Which quest is tracked: the TrackingQuestId of the local save the game
+-- has loaded (PalSaveGameManager.LoadedLocalWorldSaveData). Old copies of
+-- PalLocalWorldSaveGame can linger with stale values, so the manager's
+-- pointer decides; failing that, the newest copy (last in the list).
+local savesLogged, questsLogged = false, false
+local function trackingOf(sg)
+    local v = fname(guard.get(function() return sg.SaveData.TrackingQuestId end))
+    if v and v ~= "" and v ~= "None" then return v end
+    return nil
 end
 
-local savesLogged, questsLogged = false, false
 function M.readTrackedQuest()
     local qm = guard.get(function() return pc.PlayerState.QuestManager end)
-    local qid
-    if qm and guard.alive(qm) then
-        if trackGetter == nil then trackGetter = findTrackGetter(qm) end
-        if trackGetter then
-            local ok, v = pcall(function() return qm[trackGetter](qm) end)
-            v = ok and fname(v) or nil
-            if v and v ~= "" and v ~= "None" then qid = v end
+    local qid, from
+    local mgrs = guard.get(FindAllOf, "PalSaveGameManager")
+    if type(mgrs) == "table" then
+        for _, m in ipairs(mgrs) do
+            if guard.alive(m) then
+                local sg = guard.get(function() return m.LoadedLocalWorldSaveData end)
+                if sg and guard.alive(sg) then
+                    qid = trackingOf(sg)
+                    if qid then from = "loaded save"; break end
+                end
+            end
         end
     end
     local saves = guard.get(FindAllOf, "PalLocalWorldSaveGame")
     if not savesLogged and type(saves) == "table" then
         savesLogged = true
         local vals = {}
-        for i, sg in ipairs(saves) do
-            vals[i] = tostring(fname(guard.get(function() return sg.SaveData.TrackingQuestId end)))
-        end
+        for i, sg in ipairs(saves) do vals[i] = tostring(trackingOf(sg)) end
         guard.log(string.format("local saves: %d (%s)", #saves, table.concat(vals, ", ")))
     end
     if not qid and type(saves) == "table" then
-        for _, sg in ipairs(saves) do
+        for i = #saves, 1, -1 do
+            local sg = saves[i]
             if guard.alive(sg) then
-                local v = fname(guard.get(function() return sg.SaveData.TrackingQuestId end))
-                if v and v ~= "" and v ~= "None" then qid = v; break end
+                qid = trackingOf(sg)
+                if qid then from = "newest save"; break end
             end
         end
     end
@@ -864,7 +857,8 @@ function M.readTrackedQuest()
             end)
         end)
     end
-    local msg = qid and string.format("tracked quest: %s (%d locations)", qid, count) or "tracked quest: none"
+    local msg = qid and string.format("tracked quest: %s (%d locations, from %s)", qid, count, from)
+        or "tracked quest: none"
     if msg ~= trackedLogged then
         trackedLogged = msg
         guard.log(msg)

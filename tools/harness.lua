@@ -184,7 +184,14 @@ points[5].bShowInCompass, points[5].bShowInMap, points[5].bShouldDisplay = true,
 points[4].ID = { A = 0x51, B = 1, C = 2, D = 3 }
 points[5].ID = { A = 0x52, B = 1, C = 2, D = 3 }
 -- the tracked quest and its location point ids
-statics.PalLocalWorldSaveGame = { newObj("PalLocalWorldSaveGame_0", { SaveData = { TrackingQuestId = "Main_03" } }) }
+-- two copies of the local save, like the real game: a stale one first,
+-- and the loaded one the save manager points at
+local currentSave = newObj("PalLocalWorldSaveGame_1", { SaveData = { TrackingQuestId = "Main_03" } })
+statics.PalLocalWorldSaveGame = {
+    newObj("PalLocalWorldSaveGame_0", { SaveData = { TrackingQuestId = "Side_01" } }),
+    currentSave,
+}
+statics.PalSaveGameManager = { newObj("PalSaveGameManager_0", { LoadedLocalWorldSaveData = currentSave }) }
 
 -- containers as UE4SS hands them to Lua: ForEach with params that :get()
 local function param(v) return { get = function() return v end } end
@@ -672,7 +679,7 @@ end
 -- tracking another quest moves the marker to that quest's point
 do
     local before = sources.static.quest and sources.static.quest[1]
-    statics.PalLocalWorldSaveGame[1].SaveData.TrackingQuestId = "Side_01"
+    currentSave.SaveData.TrackingQuestId = "Side_01"
     step(100)
     local q = sources.static.quest
     assert(q and #q == 1 and before and q[1].x ~= before.x,
