@@ -159,7 +159,179 @@ function M.onTeleport(now)
     M.palAt, M.palSpan = 0, 0
     M.paused = now + 4.0
     M.sweepNext = now + 4.0
-    M.actorNext = {}
+    -- -------------------------------------------------------------------
+-- custom markers, guild markers, bases: kept outside location points
+-- -------------------------------------------------------------------
+-- Layout from the game's reflection data (Palworld.usmap):
+--   PalLocationManager.CustomMarkers : TMap<Guid, PalCustomMarkerSaveData>
+--       PalCustomMarkerSaveData { IconLocation: Vector, IconType: int }
+--   PalGuildInfo (replicated actor) { GroupId: Guid, PlayerUIds: [Guid], Guild }
+--   PalGroupGuildBase.GuildMarkers : [PalGuildMarkerData]
+--       PalGuildMarkerData { MarkerID, IconLocation: Vector, IconType, OwnerPlayerUId }
+--   PalBaseCampModel { Transform, GroupIdBelongTo: Guid }
+-- Everything is copied to plain numbers on the spot; no reference is kept.
+
+local function val(x)
+    if type(x) == "userdata" or type(x) == "table" then
+        local ok, v = pcall(function() return x:get() end)
+        if ok and v ~= nil then return v end
+    end
+    return x
+end
+
+local function guidKey(g)
+    local ok, k = pcall(function() return string.format("%x:%x:%x:%x", g.A, g.B, g.C, g.D) end)
+    if ok and k ~= "0:0:0:0" then return k end
+    return nil
+end
+
+local function vec(v)
+    local ok, x, y = pcall(function() return v.X, v.Y end)
+    if ok and type(x) == "number" and x == x and not (x == 0 and y == 0) then return x, y end
+    return nil
+end
+
+local function first(className)
+    local list = guard.get(FindAllOf, className)
+    if type(list) ~= "table" then return nil end
+    for _, o in ipairs(list) do
+        if guard.alive(o) then
+            local n = nameOf(o)
+            if n == nil or n:sub(1, 9) ~= "Default__" then return o end
+        end
+    end
+    return nil
+end
+
+local found1 = {}   -- source -> logged once
+local function once(key, msg)
+    if not found1[key] then found1[key] = true; guard.log(msg) end
+end
+
+function M.readCustomMarkers()
+    local lm = first("PalLocationManager")
+    if not lm then return nil end
+    local out = {}
+    local ok, err = pcall(function()
+        lm.CustomMarkers:ForEach(function(_, v)
+            local d = val(v)
+            local x, y = vec(d.IconLocation)
+            if x then out[#out + 1] = { x = x, y = y } end
+        end)
+    end)
+    if not ok then
+        once("customErr", "custom markers not readable: " .. tostring(err))
+        return nil
+    end
+    once("custom" .. #out, string.format("custom markers: %d", #out))
+    return out
+end
+
+-- local player's UId, as a guid key
+local function myUId()
+    local pcObj = pc
+    if not (pcObj and guard.alive(pcObj)) then return nil end
+    local ok, g = pcall(function() return pcObj.PlayerState.PlayerUId end)
+    return ok and guidKey(g) or nil
+end
+
+-- my guild: { group = guid key, guild = PalGroupGuildBase } (this call only)
+local function myGuild()
+    local me = myUId()
+    local list = guard.get(FindAllOf, "PalGuildInfo")
+    if type(list) ~= "table" then return nil end
+    local pick, only = nil, 0
+    for _, info in ipairs(list) do
+        if guard.alive(info) then
+            only = only + 1
+            local mine = false
+            if me then
+                pcall(function()
+                    info.PlayerUIds:ForEach(function(_, g)
+                        if guidKey(val(g)) == me then mine = true end
+                    end)
+                end)
+            end
+            if mine then pick = info; break end
+            if only == 1 then pick = info end
+        end
+    end
+    if not pick then return nil end
+    -- with several guilds visible and no match, do not guess
+    if only > 1 and me and pick ~= nil then
+        local matched = false
+        pcall(function()
+            pick.PlayerUIds:ForEach(function(_, g) if guidKey(val(g)) == me then matched = true end end)
+        end)
+        if not matched then return nil end
+    end
+    local okg, group = pcall(function() return guidKey(pick.GroupId) end)
+    local okd, guild = pcall(function() return pick.Guild end)
+    return { group = okg and group or nil, guild = okd and guild or nil }
+end
+
+function M.readGuild()
+    local g = myGuild()
+    if not g then return nil, nil end
+    local guild = g.guild
+    if not (guild and guard.alive(guild)) then
+        -- the info's pointer is not set on this client: find the group by id
+        guild = nil
+        local list = guard.get(FindAllOf, "PalGroupGuildBase")
+        if type(list) == "table" and g.group then
+            for _, o in ipairs(list) do
+                local ok, id = pcall(function() return guidKey(o.ID) end)
+                if ok and id == g.group then guild = o; break end
+            end
+        end
+    end
+    local out
+    if guild then
+        out = {}
+        local ok, err = pcall(function()
+            guild.GuildMarkers:ForEach(function(_, e)
+                local d = val(e)
+                local x, y = vec(d.IconLocation)
+                if x then out[#out + 1] = { x = x, y = y } end
+            end)
+        end)
+        if not ok then
+            once("guildErr", "guild markers not readable: " .. tostring(err))
+            out = nil
+        else
+            once("guild" .. #out, string.format("guild markers: %d", #out))
+        end
+    else
+        once("noGuild", "guild not found on this client")
+    end
+    return out, g.group
+end
+
+function M.readBases(group)
+    local list = guard.get(FindAllOf, "PalBaseCampModel")
+    if type(list) ~= "table" then return nil end
+    local out, all = {}, 0
+    for _, b in ipairs(list) do
+        if guard.alive(b) then
+            local ok, x, y, owner = pcall(function()
+                local t = b.Transform.Translation
+                return t.X, t.Y, guidKey(b.GroupIdBelongTo)
+            end)
+            if ok and type(x) == "number" and not (x == 0 and y == 0) then
+                all = all + 1
+                if group == nil or owner == nil or owner == group then
+                    out[#out + 1] = { x = x, y = y }
+                end
+            end
+        end
+    end
+    once("bases" .. #out, string.format("bases: %d of %d", #out, all))
+    if all == 0 then return nil end
+    return out
+end
+
+M.actorNext = {}
+M.extraNext = 0
     classes = {}
 end
 
@@ -535,7 +707,179 @@ local function scanCompassMarkers()
     return out
 end
 
+-- -------------------------------------------------------------------
+-- custom markers, guild markers, bases: kept outside location points
+-- -------------------------------------------------------------------
+-- Layout from the game's reflection data (Palworld.usmap):
+--   PalLocationManager.CustomMarkers : TMap<Guid, PalCustomMarkerSaveData>
+--       PalCustomMarkerSaveData { IconLocation: Vector, IconType: int }
+--   PalGuildInfo (replicated actor) { GroupId: Guid, PlayerUIds: [Guid], Guild }
+--   PalGroupGuildBase.GuildMarkers : [PalGuildMarkerData]
+--       PalGuildMarkerData { MarkerID, IconLocation: Vector, IconType, OwnerPlayerUId }
+--   PalBaseCampModel { Transform, GroupIdBelongTo: Guid }
+-- Everything is copied to plain numbers on the spot; no reference is kept.
+
+local function val(x)
+    if type(x) == "userdata" or type(x) == "table" then
+        local ok, v = pcall(function() return x:get() end)
+        if ok and v ~= nil then return v end
+    end
+    return x
+end
+
+local function guidKey(g)
+    local ok, k = pcall(function() return string.format("%x:%x:%x:%x", g.A, g.B, g.C, g.D) end)
+    if ok and k ~= "0:0:0:0" then return k end
+    return nil
+end
+
+local function vec(v)
+    local ok, x, y = pcall(function() return v.X, v.Y end)
+    if ok and type(x) == "number" and x == x and not (x == 0 and y == 0) then return x, y end
+    return nil
+end
+
+local function first(className)
+    local list = guard.get(FindAllOf, className)
+    if type(list) ~= "table" then return nil end
+    for _, o in ipairs(list) do
+        if guard.alive(o) then
+            local n = nameOf(o)
+            if n == nil or n:sub(1, 9) ~= "Default__" then return o end
+        end
+    end
+    return nil
+end
+
+local found1 = {}   -- source -> logged once
+local function once(key, msg)
+    if not found1[key] then found1[key] = true; guard.log(msg) end
+end
+
+function M.readCustomMarkers()
+    local lm = first("PalLocationManager")
+    if not lm then return nil end
+    local out = {}
+    local ok, err = pcall(function()
+        lm.CustomMarkers:ForEach(function(_, v)
+            local d = val(v)
+            local x, y = vec(d.IconLocation)
+            if x then out[#out + 1] = { x = x, y = y } end
+        end)
+    end)
+    if not ok then
+        once("customErr", "custom markers not readable: " .. tostring(err))
+        return nil
+    end
+    once("custom" .. #out, string.format("custom markers: %d", #out))
+    return out
+end
+
+-- local player's UId, as a guid key
+local function myUId()
+    local pcObj = pc
+    if not (pcObj and guard.alive(pcObj)) then return nil end
+    local ok, g = pcall(function() return pcObj.PlayerState.PlayerUId end)
+    return ok and guidKey(g) or nil
+end
+
+-- my guild: { group = guid key, guild = PalGroupGuildBase } (this call only)
+local function myGuild()
+    local me = myUId()
+    local list = guard.get(FindAllOf, "PalGuildInfo")
+    if type(list) ~= "table" then return nil end
+    local pick, only = nil, 0
+    for _, info in ipairs(list) do
+        if guard.alive(info) then
+            only = only + 1
+            local mine = false
+            if me then
+                pcall(function()
+                    info.PlayerUIds:ForEach(function(_, g)
+                        if guidKey(val(g)) == me then mine = true end
+                    end)
+                end)
+            end
+            if mine then pick = info; break end
+            if only == 1 then pick = info end
+        end
+    end
+    if not pick then return nil end
+    -- with several guilds visible and no match, do not guess
+    if only > 1 and me and pick ~= nil then
+        local matched = false
+        pcall(function()
+            pick.PlayerUIds:ForEach(function(_, g) if guidKey(val(g)) == me then matched = true end end)
+        end)
+        if not matched then return nil end
+    end
+    local okg, group = pcall(function() return guidKey(pick.GroupId) end)
+    local okd, guild = pcall(function() return pick.Guild end)
+    return { group = okg and group or nil, guild = okd and guild or nil }
+end
+
+function M.readGuild()
+    local g = myGuild()
+    if not g then return nil, nil end
+    local guild = g.guild
+    if not (guild and guard.alive(guild)) then
+        -- the info's pointer is not set on this client: find the group by id
+        guild = nil
+        local list = guard.get(FindAllOf, "PalGroupGuildBase")
+        if type(list) == "table" and g.group then
+            for _, o in ipairs(list) do
+                local ok, id = pcall(function() return guidKey(o.ID) end)
+                if ok and id == g.group then guild = o; break end
+            end
+        end
+    end
+    local out
+    if guild then
+        out = {}
+        local ok, err = pcall(function()
+            guild.GuildMarkers:ForEach(function(_, e)
+                local d = val(e)
+                local x, y = vec(d.IconLocation)
+                if x then out[#out + 1] = { x = x, y = y } end
+            end)
+        end)
+        if not ok then
+            once("guildErr", "guild markers not readable: " .. tostring(err))
+            out = nil
+        else
+            once("guild" .. #out, string.format("guild markers: %d", #out))
+        end
+    else
+        once("noGuild", "guild not found on this client")
+    end
+    return out, g.group
+end
+
+function M.readBases(group)
+    local list = guard.get(FindAllOf, "PalBaseCampModel")
+    if type(list) ~= "table" then return nil end
+    local out, all = {}, 0
+    for _, b in ipairs(list) do
+        if guard.alive(b) then
+            local ok, x, y, owner = pcall(function()
+                local t = b.Transform.Translation
+                return t.X, t.Y, guidKey(b.GroupIdBelongTo)
+            end)
+            if ok and type(x) == "number" and not (x == 0 and y == 0) then
+                all = all + 1
+                if group == nil or owner == nil or owner == group then
+                    out[#out + 1] = { x = x, y = y }
+                end
+            end
+        end
+    end
+    once("bases" .. #out, string.format("bases: %d of %d", #out, all))
+    if all == 0 then return nil end
+    return out
+end
+
 M.actorNext = {}
+M.extraNext = 0
 
 function M.scanStatic(now, cfg)
     if now < M.paused or not M.player.valid then return end
@@ -548,11 +892,29 @@ function M.scanStatic(now, cfg)
                 static[c.id] = found[c.id]
             end
         end
+        -- custom markers, guild markers and bases live elsewhere; read
+        -- them every 2 s and keep the result in between
+        local mk = cfg.markers
+        if now >= M.extraNext then
+            M.extraNext = now + 2.0
+            M.extra = {}
+            if mk.custom.show then M.extra.custom = M.readCustomMarkers() end
+            if mk.guild.show or mk.base.show then
+                local gm, group = M.readGuild()
+                if mk.guild.show then M.extra.guild = gm end
+                if mk.base.show then M.extra.base = M.readBases(group) end
+            end
+        end
+        for id, l in pairs(M.extra or {}) do
+            if mk[id].show and (not static[id] or #static[id] == 0) then static[id] = l end
+        end
+
         -- fallbacks keep their last result between their own refreshes
         for _, c in ipairs(markers.LIST) do
-            if c.src ~= "chars" and cfg.markers[c.id].show and not static[c.id] then
-                local useActor = c.actor and (c.src == "actor" or M.pointsOk == false)
-                local useCompass = c.id == "custom" and M.pointsOk ~= true
+            if c.src ~= "chars" and cfg.markers[c.id].show
+               and (not static[c.id] or #static[c.id] == 0) then
+                local useActor = c.actor ~= nil
+                local useCompass = c.id == "custom"
                 if useActor or useCompass then
                     if now >= (M.actorNext[c.id] or 0) then
                         M.actorNext[c.id] = now + math.max(cfg.staticInterval, c.every or 8)
@@ -576,6 +938,7 @@ function M.reset()
     M.paused = 0
     M.sweepNext = 0
     pointCache, typeNames, reported, M.pointsOk = {}, nil, false, nil
+    M.extraNext, M.extra, found1 = 0, nil, {}
 end
 
 return M

@@ -77,7 +77,7 @@ pawn.K2_GetActorLocation = function() calls = calls + 1; return pawnPos end
 pawn.K2_GetActorRotation = function() calls = calls + 1; return { Yaw = 45 } end
 
 local yaw = 30
-local pc = newObj("PalPlayerController_1", { Pawn = pawn })
+local pc = newObj("PalPlayerController_1", { Pawn = pawn, PlayerState = { PlayerUId = { A = 42, B = 0, C = 0, D = 1 } } })
 pc.IsLocalPlayerController = function() return true end
 pc.GetControlRotation = function() calls = calls + 1; return { Yaw = yaw } end
 pc.GetWorld = function() return world end
@@ -135,11 +135,38 @@ end
 local points = {
     mkPoint("LP_FT_1", "PointFastTravel", pawnPos.X + 5000, pawnPos.Y + 5000),
     mkPoint("LP_FT_2", "PointFastTravel", pawnPos.X + 900000, pawnPos.Y),
-    mkPoint("LP_Base", "PointBaseCamp", pawnPos.X + 1500, pawnPos.Y - 1500),
-    mkPoint("LP_Mark_near", "CustomMarker", pawnPos.X + 3000, pawnPos.Y),
-    mkPoint("LP_Mark_far", "CustomMarker", pawnPos.X + 900000, pawnPos.Y + 10),
-    mkPoint("LP_Guild", "GuildMarker", pawnPos.X - 4000, pawnPos.Y + 1000),
     mkPoint("LP_Oil", "Oilrig", pawnPos.X, pawnPos.Y + 7000),   -- not shown
+}
+-- containers as UE4SS hands them to Lua: ForEach with params that :get()
+local function param(v) return { get = function() return v end } end
+local function tarray(items)
+    return { ForEach = function(_, fn) for i, v in ipairs(items) do fn(param(i), param(v)) end end }
+end
+local function guid(a) return { A = a, B = 0, C = 0, D = 1 } end
+local locMgr = newObj("PalLocationManager_0")
+locMgr.CustomMarkers = tarray({
+    { IconLocation = { X = pawnPos.X + 3000, Y = pawnPos.Y, Z = 0 }, IconType = 0 },
+    { IconLocation = { X = pawnPos.X + 900000, Y = pawnPos.Y + 10, Z = 0 }, IconType = 1 },
+})
+local MY_GUILD_X, MY_BASE_X = pawnPos.X - 4000, pawnPos.X + 1500
+local myGuildObj = newObj("PalGroupGuild_0")
+myGuildObj.ID = guid(7)
+myGuildObj.GuildMarkers = tarray({
+    { MarkerID = guid(1), IconLocation = { X = pawnPos.X - 4000, Y = pawnPos.Y + 1000 }, IconType = 0 },
+})
+local otherGuildObj = newObj("PalGroupGuild_1")
+otherGuildObj.GuildMarkers = tarray({
+    { MarkerID = guid(2), IconLocation = { X = pawnPos.X + 100, Y = pawnPos.Y + 100 }, IconType = 0 },
+})
+local guildInfos = {
+    newObj("PalGuildInfo_1", { GroupId = guid(8), PlayerUIds = tarray({ guid(99) }), Guild = otherGuildObj }),
+    newObj("PalGuildInfo_0", { GroupId = guid(7), PlayerUIds = tarray({ guid(42) }), Guild = myGuildObj }),
+}
+local baseModels = {
+    newObj("BaseCampModel_0", { Transform = { Translation = { X = pawnPos.X + 1500, Y = pawnPos.Y - 1500 } },
+                                GroupIdBelongTo = guid(7) }),
+    newObj("BaseCampModel_1", { Transform = { Translation = { X = pawnPos.X + 2500, Y = pawnPos.Y } },
+                                GroupIdBelongTo = guid(8) }),   -- someone else's
 }
 local ltypeEnum = newObj("EPalLocationType")
 ltypeEnum.ForEachName = function(_, fn)
@@ -192,6 +219,9 @@ function FindAllOf(name)
     if name == "PalCharacter" then return chars end
     if statics[name] then return statics[name] end
     if name == "PalLocationPoint" then return points end
+    if name == "PalLocationManager" then return { locMgr } end
+    if name == "PalGuildInfo" then return guildInfos end
+    if name == "PalBaseCampModel" then return baseModels end
     return nil
 end
 function FText(s) return s end
@@ -264,6 +294,8 @@ assert(sources.static.travel and #sources.static.travel == 2, "fast travel point
 assert(sources.static.base and #sources.static.base == 1, "base missing")
 assert(sources.static.custom and #sources.static.custom == 2, "custom markers missing")
 assert(sources.static.guild and #sources.static.guild == 1, "guild marker missing")
+assert(sources.static.guild[1].x == MY_GUILD_X, "showed another guild's marker")
+assert(sources.static.base[1].x == MY_BASE_X, "showed another guild's base")
 assert(not sources.static.enemyCamp, "enemy camps are off by default")
 -- the far custom marker (9 km) is pinned to the rim with its distance;
 -- the far fast travel point (range 600 m) is not drawn at all
