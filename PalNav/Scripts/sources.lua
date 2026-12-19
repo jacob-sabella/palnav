@@ -521,6 +521,10 @@ end
 M.sweepNext = 0
 
 local function rPtFlags(o) return o.bShowInCompass, o.bShowInMap, o.bShouldDisplay end
+local function rPtId(o)
+    local g = o.ID
+    return string.format("%x:%x:%x:%x", g.A, g.B, g.C, g.D)
+end
 
 local function sweepPoints(now, cfg)
     sweepId = sweepId + 1
@@ -561,7 +565,18 @@ local function sweepPoints(now, cfg)
                                 end
                             end
                         end
-                        if c.x and (not spec.compassOnly or c.on) then
+                        -- the tracked quest's points, when the tracked quest
+                        -- is known; otherwise whatever is on the compass
+                        local keep = true
+                        if spec.compassOnly then
+                            if M.questIds then
+                                if c.gid == nil then c.gid = guard.get(rPtId, o) or false end
+                                keep = c.gid and M.questIds[c.gid] == true
+                            else
+                                keep = c.on
+                            end
+                        end
+                        if c.x and keep then
                             local l = out[c.cat]
                             if not l then l = {}; out[c.cat] = l end
                             l[#l + 1] = { x = c.x, y = c.y }
@@ -760,6 +775,54 @@ function M.readFarPlayers()
     return out
 end
 
+-- -------------------------------------------------------------------
+-- tracked quest: PalLocalWorldSaveGame.SaveData.TrackingQuestId names it,
+-- and the local player's PalQuestManager.LocalLocationMap lists the
+-- location point ids of each quest. Returns a set of point id keys, or nil
+-- when the tracked quest can't be read (then the compass flag decides).
+-- -------------------------------------------------------------------
+local trackedLogged = nil
+local function fname(n)
+    if type(n) == "string" then return n end
+    local ok, v = pcall(function() return n:ToString() end)
+    return ok and v or nil
+end
+
+function M.readTrackedQuest()
+    local saves = guard.get(FindAllOf, "PalLocalWorldSaveGame")
+    if type(saves) ~= "table" or #saves == 0 then return nil end
+    local qid
+    for _, sg in ipairs(saves) do
+        if guard.alive(sg) then
+            local v = fname(guard.get(function() return sg.SaveData.TrackingQuestId end))
+            if v and v ~= "" and v ~= "None" then qid = v; break end
+        end
+    end
+    local ids, count = {}, 0
+    if qid then
+        pcall(function()
+            local qm = pc.PlayerState.QuestManager
+            qm.LocalLocationMap:ForEach(function(k, v)
+                if fname(val(k)) == qid then
+                    val(v).LocationIdArray:ForEach(function(_, g)
+                        local key = guidKey(val(g))
+                        if key then ids[key] = true; count = count + 1 end
+                    end)
+                end
+            end)
+        end)
+    end
+    local msg = qid and string.format("tracked quest: %s (%d locations)", qid, count) or "tracked quest: none"
+    if msg ~= trackedLogged then
+        trackedLogged = msg
+        guard.log(msg)
+    end
+    -- unknown or nothing found: fall back to the compass flag rather than
+    -- risk hiding the marker
+    if not qid or count == 0 then return nil end
+    return ids
+end
+
 -- my guild: { group = guid key, guild = PalGroupGuildBase } (this call only)
 local function myGuild()
     local me = myUId()
@@ -882,6 +945,7 @@ function M.scanStatic(now, cfg)
             M.extraNext = now + 2.0
             M.extra = {}
             if mk.custom.show then M.extra.custom = M.readCustomMarkers() end
+            if mk.quest.show then M.questIds = M.readTrackedQuest() end
             if mk.guild.show or mk.base.show then
                 local gm, group = M.readGuild()
                 if mk.guild.show then M.extra.guild = gm end
