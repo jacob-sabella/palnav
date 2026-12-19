@@ -37,4 +37,6 @@ Settings are saved in <Palworld>/Mods/PalNav.settings.lua, outside the mod's fol
 [h2]Problems[/h2]
 This is early, so there will be rough edges. Please open an issue on GitHub and attach <Palworld>/Mods/NativeMods/UE4SS/UE4SS.log. PalNav's lines in it start with [PalNav].
 
+I made this with an AI coding assistant (Claude Code). I tested it in my own game and checked the changes, but most of the code was written by the AI.
+
 Source and issues: [url=https://github.com/jacob-sabella/palnav]github.com/jacob-sabella/palnav[/url] (MIT)

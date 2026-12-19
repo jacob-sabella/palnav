@@ -349,41 +349,7 @@ def main():
             path = out / f"{name}@{size}.png"
             write_png(path, size, size, render(size, fn))
             print("wrote", path)
-    # the package thumbnail sits next to Info.json, one level up
-    global SS
-    SS = 2
-    write_png(out.parent / "thumbnail.png", 256, 256, render(256, thumbnail))
-    print("wrote", out.parent / "thumbnail.png")
-
-
-
-def thumbnail(x, y):
-    """Workshop thumbnail: the bezel and arrow over a synthwave sky"""
-    sky = lerp((0.10, 0.02, 0.20), (0.45, 0.05, 0.35), y)
-    base = (*sky, 1.0)
-    # sun stripes low in the frame
-    sx, sy = x - 0.5, y - 0.78
-    if math.hypot(sx, sy) < 0.28 and y < 0.86 and int(y * 60) % 3 != 0:
-        base = (*lerp(ORANGE, PINK, (y - 0.5) / 0.36), 1.0)
-    # perspective grid floor
-    if y > 0.82:
-        gy = (y - 0.82) / 0.18
-        lines = abs(((x - 0.5) / max(gy, 0.05) * 4) % 1 - 0.5) < 0.04 or int(gy * gy * 30) != int((gy + 0.004) ** 2 * 30)
-        base = (*lerp((0.05, 0.0, 0.12), CYAN, 0.8 if lines else 0.0), 1.0)
-    # minimap in the middle
-    mx, my = (x - 0.5) / 0.7 + 0.5, (y - 0.42) / 0.7 + 0.5
-    if 0 <= mx <= 1 and 0 <= my <= 1:
-        r = math.hypot(mx - 0.5, my - 0.5) * 2
-        if r < 0.93:
-            base = over((*DARK, 0.85), base)
-        base = over(ring(mx, my), base)
-        ax, ay = (mx - 0.5) / 0.22 + 0.5, (my - 0.5) / 0.22 + 0.5
-        if 0 <= ax <= 1 and 0 <= ay <= 1:
-            a = arrow(ax, ay)
-            if a[3] > 0:
-                c = (CYAN if a[0] > 0.5 else a[:3])
-                base = over((*c, a[3]), base)
-    return base
+    # the package thumbnail is drawn from docs/thumbnail.svg: tools/make_thumbnail.sh
 
 
 

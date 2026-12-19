@@ -16,6 +16,8 @@ Map-wide markers come from the game's own world map data, so they show up howeve
 
 The map is round or square, and either turns with the camera or stays north-up. It zooms from 8 km out to 20 m in. The ground is the game's world map picture, so below a few hundred metres it gets blurry.
 
+I made this with an AI coding assistant (Claude Code). I tested it in my own game and checked the changes, but most of the code was written by the AI.
+
 This is early. It works in my game, but there will be rough edges. If something breaks, open an issue and attach `UE4SS.log`.
 
 ## Install
@@ -87,7 +89,8 @@ You need Python 3 for the art and packaging, and Lua 5.4 for the tests.
 
 ```
 tools/test.sh                              # run under a fake UE4SS (lua5.4)
-python3 tools/make_icons.py PalNav/icons   # regenerate the art
+python3 tools/make_icons.py PalNav/icons   # regenerate the icons
+tools/make_thumbnail.sh                    # regenerate the thumbnail (rsvg-convert)
 tools/package.sh                           # build dist/PalNav-<version>.zip
 tools/deploy.sh                            # copy into the Workshop folder (Linux, Steam)
 tools/deploy.sh --live                     # also update the installed copy; Ctrl+R in game reloads it
