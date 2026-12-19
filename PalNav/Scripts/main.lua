@@ -18,7 +18,7 @@ local options = require("options")
 local panel   = require("panel")
 local uistate = require("uistate")
 
-local VERSION = "0.3.0"
+local VERSION = "0.3.1"
 
 config.load()
 local cfg = config.values
