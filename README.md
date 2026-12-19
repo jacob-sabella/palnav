@@ -3,8 +3,11 @@
 A client-side minimap for Palworld 1.x. It's a UE4SS Lua mod packaged for the
 game's official mod loader.
 
-It shows you, your view cone, other players, your pals, wild pals, alphas,
-rare pals, bases, fast travel points, dungeons, boss towers and enemy camps. The
+It shows you, your view cone, your custom map markers, guild markers, tracked
+quests, death chests, supply drops, treasure maps, other players, your pals,
+wild pals, alphas, rare pals, bases, fast travel points, field bosses,
+dungeons, boss towers and enemy camps. Map-wide markers come from the game's
+own world-map data, so they show at any distance, not only nearby. The
 map is round or square, rotates with the camera or stays north-up, and you can
 zoom from 30 m to 2 km.
 
@@ -37,8 +40,19 @@ in place at any resolution.
 ## Settings
 
 Every setting is in `<Palworld>/Mods/PalNav.settings.lua`, which is created on
-first run. That includes sizes, colours, which markers to show, the pal radius
-and the update rates. Edit it while the game runs and press F10. The file lives
+first run. That includes sizes, colours and update rates.
+
+The `markers` section has one line per marker type:
+
+- `show`: draw it at all.
+- `range`: how far from you, in metres, it is shown (0 means any distance).
+- `pin`: when it's in range but past the edge of the map, keep it on the rim
+  pointing the way.
+- `label`: put the distance next to it when it's pinned.
+- `size` and `color`.
+
+Custom markers, guild markers, tracked quests and other players are shown at
+any distance by default, pinned to the rim with their distance. Edit it while the game runs and press F10. The file lives
 outside the mod folder, so updating the mod keeps it. If Native Mod Options is
 installed, the common settings also appear in the game's own options screen.
 

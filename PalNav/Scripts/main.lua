@@ -32,6 +32,8 @@ end)
 do
     local f = io.open(config.path, "r")
     if f then f:close() else config.save() end
+    -- an older file gets the new sections written in (values kept)
+    if config.upgraded then config.save(); config.upgraded = nil end
 end
 guard.log("v" .. VERSION .. " loaded; settings at " .. tostring(config.path))
 if not config.scriptDir then
@@ -115,6 +117,8 @@ local ACTIONS = {
         if edit.active then edit.exit(currentPC(), cfg) end
         config.load()
         cfg = config.values
+        if config.upgraded then config.save(); config.upgraded = nil end
+        sources.sweepNext = 0
         render.destroy()
         guard.log("settings reloaded")
         toast("Settings reloaded")

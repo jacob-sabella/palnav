@@ -198,6 +198,86 @@ def arrow(x, y):
     return (0, 0, 0, 0)
 
 
+def glyph(inside, edge):
+    """white shape, dark outline, soft shadow; edge = distance to the outline"""
+    if inside:
+        return (1, 1, 1, 1) if edge > 0.05 else (*DARK, 1)
+    if edge < 0.05:
+        return (*DARK, 1)
+    if edge < 0.11:
+        return (*DARK, 0.45 * (1 - (edge - 0.05) / 0.06))
+    return (0, 0, 0, 0)
+
+
+def poly_glyph(pts):
+    def f(x, y):
+        edge = min(dist_seg(x, y, *pts[i], *pts[(i + 1) % len(pts)]) for i in range(len(pts)))
+        return glyph(inside_poly(x, y, pts), edge)
+    return f
+
+
+def pin(x, y):
+    """map pin: round head on a point, with a hole"""
+    cx, cy, rr = 0.5, 0.38, 0.27
+    d = math.hypot(x - cx, y - cy)
+    tri = [(0.27, 0.48), (0.73, 0.48), (0.5, 0.93)]
+    in_c, in_t = d <= rr, inside_poly(x, y, tri)
+    hole = d <= 0.10
+    tri_edge = min(dist_seg(x, y, *tri[i], *tri[(i + 1) % 3]) for i in (1, 2))
+    if hole:
+        return (*DARK, 1) if d > 0.07 else (*DARK, 0.9)
+    if in_c or in_t:
+        e = min(abs(d - rr) if not in_t else 1, tri_edge if not in_c else 1, abs(d - 0.10))
+        return glyph(True, e)
+    e = min(abs(d - rr), tri_edge)
+    return glyph(False, e)
+
+
+FLAG_POLE = [(0.18, 0.08), (0.34, 0.08), (0.34, 0.92), (0.18, 0.92)]
+FLAG_CLOTH = [(0.30, 0.10), (0.86, 0.26), (0.30, 0.56)]
+
+
+def flag(x, y):
+    """guild flag: pole and pennant"""
+    shapes = [FLAG_POLE, FLAG_CLOTH]
+    ins = any(inside_poly(x, y, sh) for sh in shapes)
+    edge = min(dist_seg(x, y, *sh[i], *sh[(i + 1) % len(sh)])
+               for sh in shapes for i in range(len(sh)))
+    if ins and inside_poly(x, y, FLAG_CLOTH) and x > 0.36:
+        # the seam between pole and cloth is not an outline
+        edge = min(dist_seg(x, y, *FLAG_CLOTH[i], *FLAG_CLOTH[(i + 1) % 3]) for i in (0, 1))
+    return glyph(ins, edge)
+
+
+def star_pts():
+    pts = []
+    for i in range(10):
+        a = math.pi / 2 + i * math.pi / 5
+        r = 0.44 if i % 2 == 0 else 0.19
+        pts.append((0.5 + r * math.cos(a), 0.53 - r * math.sin(a)))
+    return pts
+
+
+star = poly_glyph(star_pts())
+diamond = poly_glyph([(0.5, 0.08), (0.88, 0.5), (0.5, 0.92), (0.12, 0.5)])
+
+
+def cross(x, y):
+    """X: death chest"""
+    d = min(dist_seg(x, y, 0.22, 0.22, 0.78, 0.78), dist_seg(x, y, 0.78, 0.22, 0.22, 0.78))
+    w = 0.12
+    return glyph(d <= w, abs(d - w))
+
+
+def excl(x, y):
+    """exclamation mark: tracked quest"""
+    bar = dist_seg(x, y, 0.5, 0.14, 0.5, 0.60)
+    dotd = math.hypot(x - 0.5, y - 0.82)
+    w, rd = 0.10, 0.09
+    ins = bar <= w or dotd <= rd
+    return glyph(ins, min(abs(bar - w), abs(dotd - rd)))
+
+
 def cone(x, y):
     """view cone from the centre, pointing up, 80 degrees wide, fading out"""
     dx, dy = x - 0.5, y - 0.5
@@ -224,6 +304,12 @@ def main():
         ("cone.png", 256, cone),
         ("disc.png", 256, disc),
         ("handle.png", 64, handle),
+        ("pin.png", 96, pin),
+        ("flag.png", 96, flag),
+        ("star.png", 96, star),
+        ("diamond.png", 96, diamond),
+        ("cross.png", 96, cross),
+        ("excl.png", 96, excl),
     ]
     for name, size, fn in jobs:
         write_png(out / name, size, size, render(size, fn))

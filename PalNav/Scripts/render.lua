@@ -27,8 +27,9 @@
 -- nothing is allocated per frame on the hot path; no asset is ever loaded
 -- outside build().
 
-local guard = require("guard")
-local map   = require("map")
+local guard   = require("guard")
+local map     = require("map")
+local markers = require("markers")
 
 local M = {}
 
@@ -273,8 +274,9 @@ function M.destroy()
 end
 
 local function poolSize(cfg)
-    return math.floor(cfg.maxPalIcons) + 96
+    return math.floor(cfg.maxPalIcons) + 140
 end
+local LABELS = 12   -- distance labels for pinned markers
 
 function M.needsRebuild(cfg)
     return not S.built or S.shape ~= cfg.shape or S.poolN ~= poolSize(cfg)
@@ -338,7 +340,8 @@ function M.build(pc, cfg, dir)
     S.terrainTex = gameTexture(map.texture)
     if S.terrainTex then pinTexture(S.terrainTex) end
     S.tpm, S.sizeTries = nil, 0
-    for _, f in ipairs({ "ring", "dot", "badge", "arrow", "cone", "disc", "handle" }) do
+    for _, f in ipairs({ "ring", "dot", "badge", "arrow", "cone", "disc", "handle",
+                         "pin", "flag", "star", "diamond", "cross", "excl" }) do
         S.tex[f] = fileTexture(f .. ".png", dir, world)
     end
     if not S.terrainTex then guard.log("world map texture not found; markers only") end
@@ -346,6 +349,21 @@ function M.build(pc, cfg, dir)
     -- rather than drawing untextured (white) squares
     S.tex.arrow = S.tex.arrow or gameTexture(ui("T_icon_map_player"))
     S.tex.dot = S.tex.dot or S.tex.member
+
+    -- each marker type's glyph; game glyphs sit on a badge, PalNav's own
+    -- glyphs carry their outline and stand alone
+    S.cat = {}
+    for _, c in ipairs(markers.LIST) do
+        local kind, name = c.tex:match("^(%a+):(.+)$")
+        local t, badge
+        if kind == "game" then
+            t = gameTexture(ui(name)); badge = true
+        else
+            t = S.tex[name]; badge = false
+        end
+        if not t then t, badge = S.tex.dot, false end
+        S.cat[c.id] = { tex = t, badge = badge }
+    end
 
     -- backdrop
     if round then
@@ -394,6 +412,15 @@ function M.build(pc, cfg, dir)
         end
     end
     S.poolN = n
+    S.labels = {}
+    for i = 1, LABELS do
+        local l = newText(frameW, 20, 7)
+        if l then
+            show(l, false)
+            pcall(rAlign, l.s, 0.5, 0.5)
+            S.labels[i] = l
+        end
+    end
 
     -- player
     S.player = add(frameW, new("Image"), 50)
@@ -534,10 +561,6 @@ function M.applyLayout(cfg, force)
         pos(S.scale, half, S.shape == "round" and half + r * 0.93 or sz - 4)
     end
 
-    S.palColors = {
-        wild = cfg.colorWildPal, own = cfg.colorOwnPal,
-        alpha = cfg.colorAlphaPal, rare = cfg.colorRarePal,
-    }
 
     -- edit handles
     rect(S.moveBtn, 0, 0, sz, sz)
@@ -579,12 +602,6 @@ end
 -- -------------------------------------------------------------------
 -- per-frame update
 -- -------------------------------------------------------------------
-local function markerTex(kind)
-    local t = S.tex[kind]
-    if t then return t end
-    return S.tex.dot
-end
-
 local used = 0
 
 -- place pool slot at frame-local centre (cx, cy)
@@ -612,22 +629,51 @@ local function put(tex, cx, cy, sz, ang, col, alpha, badge, badgeCol)
     end
 end
 
-local function cull(dx, dy, lim, round)
-    if round then return dx * dx + dy * dy <= lim * lim end
-    return math.abs(dx) <= lim and math.abs(dy) <= lim
+local labelsUsed = 0
+local LABEL_COL = { 1.0, 1.0, 1.0 }
+
+local function fmtDist(units)
+    local m = units / 100
+    if m >= 1000 then return string.format("%.1fkm", m / 1000) end
+    return string.format("%dm", math.floor(m / 10 + 0.5) * 10)
 end
 
-local function clampTo(dx, dy, lim, round)
-    local ext = round and math.sqrt(dx * dx + dy * dy) or math.max(math.abs(dx), math.abs(dy))
-    if ext <= lim or ext == 0 then return dx, dy, false end
-    local f = lim / ext
-    return dx * f, dy * f, true
+-- distance text just inside a pinned marker, toward the map centre
+local function label(cx, cy, half, sz, units, col)
+    labelsUsed = labelsUsed + 1
+    local l = S.labels and S.labels[labelsUsed]
+    if not l then return end
+    local dx, dy = cx - half, cy - half
+    local d = math.sqrt(dx * dx + dy * dy)
+    if d > 0 then dx, dy = dx / d, dy / d end
+    pos(l, math.floor(cx - dx * sz * 1.25 + 0.5), math.floor(cy - dy * sz * 1.25 + 0.5))
+    text(l, fmtDist(units))
+    if l.col ~= col then color(col, 1.0); pcall(rTextColor, l.w); l.col = col end
+    if not l.on then show(l, true); l.on = true end
 end
 
-local KIND_CFG = {
-    travel = "colorTravel", dungeon = "colorDungeon", tower = "colorTower",
-    base = "colorBase", camp = "colorCamp",
-}
+-- one marker at world (x, y). Returns nothing; draws, pins or skips it
+-- according to its type's settings.
+local function marker(m, look, x, y, ang, half, r, round, scale, rot, px, py, sz, alpha)
+    local wx, wy = x - px, y - py
+    local d2 = wx * wx + wy * wy
+    if m.range > 0 and d2 > (m.range * 100) ^ 2 then return end
+    local dx, dy = map.delta(x, y, px, py, scale)
+    dx, dy = map.rotate(dx, dy, rot)
+    local lim = r - sz * 0.6
+    local inside
+    if round then inside = dx * dx + dy * dy <= lim * lim
+    else inside = math.abs(dx) <= lim and math.abs(dy) <= lim end
+    if inside then
+        put(look.tex, half + dx, half + dy, sz, ang, m.color, alpha or 1.0, look.badge, m.color)
+    elseif m.pin then
+        local ext = round and math.sqrt(dx * dx + dy * dy) or math.max(math.abs(dx), math.abs(dy))
+        local f = lim / ext
+        local cx, cy = half + dx * f, half + dy * f
+        put(look.tex, cx, cy, sz * 0.85, ang, m.color, 0.75, look.badge, m.color)
+        if m.label then label(cx, cy, half, sz, math.sqrt(d2), m.color) end
+    end
+end
 
 function M.update(cfg, src, now)
     if not S.built then return end
@@ -687,65 +733,63 @@ function M.update(cfg, src, now)
     used = 0
     local is = cfg.iconScale
 
-    -- static points of interest: badge + game glyph; pinned to the rim
+    labelsUsed = 0
     local poi = cfg.poiIconSize * is
-    local poiLim = r - poi * 0.75
-    for kind, list in pairs(src.static) do
-        local tex = markerTex(kind)
-        local col = cfg[KIND_CFG[kind] or "colorTravel"]
-        for i = 1, #list do
-            local q = list[i]
-            local dx, dy = map.delta(q.x, q.y, px, py, scale)
-            dx, dy = map.rotate(dx, dy, rot)
-            if cull(dx, dy, poiLim, round) then
-                put(tex, half + dx, half + dy, poi, 0, col, 1.0, true, col)
-            elseif cfg.edgeClamp then
-                local cx, cy = clampTo(dx, dy, poiLim, round)
-                put(tex, half + cx, half + cy, poi * 0.8, 0, col, 0.55, true, col)
+    local M_ = cfg.markers
+
+    -- other players first, then the marker types in their listed order
+    -- (custom and guild markers before landmarks), then pals: if the pool
+    -- ever runs short, pals are what gets dropped
+    local pm = M_.players
+    if pm.show then
+        local mem = cfg.playerIconSize * is * 0.85 * pm.size
+        local look = S.cat.players
+        for i = 1, #src.players do
+            local q = src.players[i]
+            marker(pm, look, q.x, q.y, q.yaw + rot, half, r, round, scale, rot, px, py, mem)
+        end
+    end
+
+    for _, c in ipairs(markers.LIST) do
+        if c.src ~= "chars" then
+            local list = src.static[c.id]
+            local m = M_[c.id]
+            if list and m.show then
+                local look = S.cat[c.id]
+                local sz = poi * m.size
+                for i = 1, #list do
+                    local q = list[i]
+                    marker(m, look, q.x, q.y, 0, half, r, round, scale, rot, px, py, sz)
+                end
             end
         end
     end
 
     -- pals, interpolated between scans so they glide instead of jumping
     local dot = cfg.palDotSize * is
-    local alphaSz = poi * 1.1
-    local palLim = r - dot / 2
     local pals = src.pals
     local t = 1.0
     if src.palSpan and src.palSpan > 0 then
         t = math.min(1.0, (now - src.palAt) / src.palSpan)
     end
-    local pc = S.palColors
     for i = 1, #pals do
         local q = pals[i]
-        local x = q.x0 + (q.x - q.x0) * t
-        local y = q.y0 + (q.y - q.y0) * t
-        local dx, dy = map.delta(x, y, px, py, scale)
-        dx, dy = map.rotate(dx, dy, rot)
-        if q.kind == "alpha" then
-            local lim = r - alphaSz * 0.7
-            if cfg.pinPlayers or cull(dx, dy, lim, round) then
-                local cx, cy, pinned = clampTo(dx, dy, lim, round)
-                put(markerTex("alpha"), half + cx, half + cy, alphaSz, 0,
-                    cfg.colorAlphaPal, pinned and 0.6 or 1.0, true, cfg.colorAlphaPal)
+        local id = markers.PAL_KIND[q.kind]
+        local m = id and M_[id]
+        if m and m.show then
+            local x = q.x0 + (q.x - q.x0) * t
+            local y = q.y0 + (q.y - q.y0) * t
+            if q.kind == "alpha" then
+                marker(m, S.cat.alpha, x, y, 0, half, r, round, scale, rot, px, py, poi * m.size)
+            else
+                marker(m, S.cat[id], x, y, 0, half, r, round, scale, rot, px, py, dot * m.size)
             end
-        elseif cull(dx, dy, palLim, round) then
-            put(S.tex.dot, half + dx, half + dy, dot, 0, pc[q.kind], 1.0, false)
         end
     end
 
-    -- other players: always shown, pinned to the rim when far
-    local mem = cfg.playerIconSize * is * 0.85
-    for i = 1, #src.players do
-        local q = src.players[i]
-        local dx, dy = map.delta(q.x, q.y, px, py, scale)
-        dx, dy = map.rotate(dx, dy, rot)
-        local lim = r - mem * 0.6
-        if cfg.pinPlayers or cull(dx, dy, lim, round) then
-            local cx, cy, pinned = clampTo(dx, dy, lim, round)
-            put(S.tex.arrow, half + cx, half + cy, mem, q.yaw + rot,
-                cfg.colorOtherPlayer, pinned and 0.6 or 1.0, false)
-        end
+    for i = labelsUsed + 1, #(S.labels or {}) do
+        local l = S.labels[i]
+        if l.on then show(l, false); l.on = false end
     end
 
     -- hide what is left of the pool

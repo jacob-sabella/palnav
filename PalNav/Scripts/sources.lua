@@ -6,6 +6,7 @@
 -- into a crash.
 
 local guard = require("guard")
+local markers = require("markers")
 
 local M = {}
 
@@ -157,8 +158,8 @@ function M.onTeleport(now)
     lastPos = {}
     M.palAt, M.palSpan = 0, 0
     M.paused = now + 4.0
-    M.staticNext = now + 4.0
-    M.staticIndex = 1
+    M.sweepNext = now + 4.0
+    M.actorNext = {}
     classes = {}
 end
 
@@ -278,6 +279,21 @@ end
 
 local palScratch = {}
 
+local KIND_ID = { player = "players", wild = "wildPals", own = "ownPals",
+                  rare = "rarePals", alpha = "alpha" }
+
+-- squared world-unit range per character kind
+local function rangeTable(cfg)
+    local t = {}
+    for kind, id in pairs(KIND_ID) do
+        local m = cfg.markers[id]
+        if not m.show then t[kind] = -1
+        elseif m.range <= 0 then t[kind] = math.huge
+        else t[kind] = (m.range * 100) ^ 2 end
+    end
+    return t
+end
+
 function M.scanCharacters(now, cfg)
     if now < M.paused or not M.player.valid then return end
     local list, n = characterList(now)
@@ -286,8 +302,11 @@ function M.scanCharacters(now, cfg)
     local playerPawn = M.pawn(now)
     local selfName = playerPawn and nameOf(playerPawn) or nil
     local px, py = M.player.x, M.player.y
-    local maxD = cfg.palRange * 100
-    local maxD2 = maxD * maxD
+    -- squared range per kind; math.huge for "any distance", -1 for hidden
+    local R2 = rangeTable(cfg)
+    -- the game is asked about a pal (own? rare?) only inside the widest
+    -- range a pal kind can be drawn at
+    local classify2 = math.max(R2.wild, R2.own, R2.rare)
 
     local pals, players = {}, {}
     local count = 0
@@ -301,25 +320,18 @@ function M.scanCharacters(now, cfg)
                 if x then
                     local dx, dy = x - px, y - py
                     local d2 = dx * dx + dy * dy
-                    local kind = classify(a, name, playerPawn, now, d2 <= maxD2)
+                    local kind = classify(a, name, playerPawn, now, d2 <= classify2)
                     if kind == "player" then
-                        if cfg.showPlayers then
+                        if d2 <= R2.player then
                             players[#players + 1] = { x = x, y = y,
                                 yaw = guard.get(rActorYaw, a) or 0 }
                         end
-                    elseif kind ~= "npc" and kind ~= "pending"
-                       and (d2 <= maxD2 or (kind == "alpha" and d2 <= maxD2 * 16)) then
-                        local want = (kind == "wild" and cfg.showWildPals)
-                            or (kind == "rare" and cfg.showWildPals)
-                            or (kind == "own" and cfg.showOwnPals)
-                            or (kind == "alpha" and cfg.showAlphaPals)
-                        if want then
-                            count = count + 1
-                            local last = lastPos[name]
-                            palScratch[count] = { x = x, y = y, kind = kind, d2 = d2,
-                                x0 = last and last.x or x, y0 = last and last.y or y,
-                                name = name }
-                        end
+                    elseif kind ~= "npc" and kind ~= "pending" and d2 <= (R2[kind] or -1) then
+                        count = count + 1
+                        local last = lastPos[name]
+                        palScratch[count] = { x = x, y = y, kind = kind, d2 = d2,
+                            x0 = last and last.x or x, y0 = last and last.y or y,
+                            name = name }
                     end
                 end
             end
@@ -360,32 +372,137 @@ function M.scanCharacters(now, cfg)
 end
 
 -- -------------------------------------------------------------------
--- static points of interest: one class per tick, repeated slowly
+-- markers from location points (the world map's own data)
 -- -------------------------------------------------------------------
-M.STATIC = {
-    { kind = "travel",  cfg = "showFastTravel", class = "PalLevelObjectUnlockableFastTravelPoint" },
-    { kind = "dungeon", cfg = "showDungeons",   class = "BP_DungeonEntrance_Base_C" },
-    { kind = "tower",   cfg = "showTowers",     class = "PalBossTower" },
-    { kind = "base",    cfg = "showBases",      class = "PalBuildObjectBaseCampPoint" },
-    { kind = "camp",    cfg = "showEnemyCamps", class = "PalNPCCampSpawnerBase" },
-}
+-- The game keeps a location point object for every icon its world map can
+-- show: fast travel, bases, towers, custom markers, guild markers... They
+-- exist for the whole world, not only the part that is loaded, which is
+-- what lets far-away markers show. One FindAllOf per sweep finds them all;
+-- each point's category is worked out once and cached by address, and its
+-- position is re-read only as often as its category needs.
 
-M.staticIndex = 1
-M.staticNext = 0
+local function rType(o) return o:GetType() end
+local function rPtLoc(o) local v = o:GetLocation(); return v.X, v.Y end
+local function rAddr(o) return o:GetAddress() end
+local function rClassName(o) return o:GetClass():GetFName():ToString() end
+local function rTarget(o) local v = o["Target Location"]; return v.X, v.Y end
 
-function M.scanStatic(now, cfg)
-    if now < M.paused or now < M.staticNext or not M.player.valid then return end
-    local spec = M.STATIC[M.staticIndex]
-    M.staticIndex = M.staticIndex + 1
-    if M.staticIndex > #M.STATIC then
-        M.staticIndex = 1
-        M.staticNext = now + cfg.staticInterval
+local typeNames = nil       -- EPalLocationType value -> "CustomMarker", or false
+local pointCache = {}       -- address/name -> { cat, x, y, at, seen }
+local sweepId = 0
+local reported = false
+
+M.pointsOk = nil            -- nil: untried, true: types readable, false: fallbacks
+M.pointStats = {}
+
+local function loadTypeNames()
+    if typeNames ~= nil then return typeNames end
+    typeNames = false
+    local e = guard.get(StaticFindObject, "/Script/Pal.EPalLocationType")
+    if e and guard.alive(e) then
+        local t, n = {}, 0
+        pcall(function()
+            e:ForEachName(function(name, value)
+                local str = type(name) == "string" and name or name:ToString()
+                t[tonumber(value) or -1] = str:match("::(.+)$") or str
+                n = n + 1
+            end)
+        end)
+        if n > 0 then typeNames = t end
     end
-    if not cfg[spec.cfg] then
-        M.static[spec.kind] = nil
-        return
+    guard.log(typeNames and "location types readable" or "location types not readable; using classes")
+    return typeNames
+end
+
+local function keyOf(o)
+    local ok, a = pcall(rAddr, o)
+    if ok and a then return a end
+    return nameOf(o)
+end
+
+-- category id for a point, or false if PalNav does not show that kind
+local function categorize(o, stats)
+    local names = loadTypeNames()
+    if names then
+        local ok, v = pcall(rType, o)
+        v = ok and tonumber(v) or nil
+        if v then
+            local tn = names[v] or ("#" .. v)
+            stats[tn] = (stats[tn] or 0) + 1
+            return markers.BY_TYPE[tn] or false
+        end
     end
-    local list = guard.get(FindAllOf, spec.class)
+    local okc, cn = pcall(rClassName, o)
+    if okc and cn then
+        stats["class:" .. cn] = (stats["class:" .. cn] or 0) + 1
+        return markers.BY_CLASS[cn] or false, true
+    end
+    return false, true
+end
+
+M.sweepNext = 0
+
+local function sweepPoints(now, cfg)
+    sweepId = sweepId + 1
+    local list = guard.get(FindAllOf, "PalLocationPoint")
+    local out, stats, typed, untyped = {}, {}, 0, 0
+    if type(list) == "table" then
+        for _, o in ipairs(list) do
+            if guard.alive(o) then
+                local k = keyOf(o)
+                local c = k and pointCache[k]
+                if c == nil and k then
+                    local cat, byClass = categorize(o, stats)
+                    if byClass then untyped = untyped + 1 else typed = typed + 1 end
+                    c = { cat = cat, at = -1e9 }
+                    pointCache[k] = c
+                end
+                if c then c.seen = sweepId end
+                if c and c.cat then
+                    local spec = markers.BY_ID[c.cat]
+                    local m = cfg.markers[c.cat]
+                    if m.show then
+                        if now - c.at >= (spec.every or 8) or not c.x then
+                            local ok, x, y = pcall(rPtLoc, o)
+                            if ok and type(x) == "number" and x == x and not (x == 0 and y == 0) then
+                                c.x, c.y = x, y
+                            end
+                            c.at = now
+                        end
+                        if c.x then
+                            local l = out[c.cat]
+                            if not l then l = {}; out[c.cat] = l end
+                            l[#l + 1] = { x = c.x, y = c.y }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    -- forget points that are gone (removed markers, unloaded worlds)
+    for k, c in pairs(pointCache) do
+        if sweepId - (c.seen or 0) > 3 then pointCache[k] = nil end
+    end
+    if M.pointsOk == nil and (typed + untyped) > 0 then
+        M.pointsOk = typed > 0
+    end
+    if not reported and type(list) == "table" and #list > 0 then
+        reported = true
+        local parts = {}
+        for kname, n in pairs(stats) do parts[#parts + 1] = kname .. "=" .. n end
+        table.sort(parts)
+        guard.log(string.format("location points: %d (%s)", #list, table.concat(parts, " ")))
+        local got = {}
+        for id, l in pairs(out) do got[#got + 1] = id .. "=" .. #l end
+        table.sort(got)
+        guard.log("markers from location points: " .. (#got > 0 and table.concat(got, " ") or "none"))
+    end
+    return out
+end
+
+-- actor fallback for one category
+local function scanActors(className)
+    local list = guard.get(FindAllOf, className)
     local out = {}
     if type(list) == "table" then
         for _, a in ipairs(list) do
@@ -393,17 +510,61 @@ function M.scanStatic(now, cfg)
                 local n = nameOf(a)
                 if n == nil or n:sub(1, 9) ~= "Default__" then
                     local x, y = locOf(a)
-                    -- (0, 0) is where unplaced or template actors sit
-                    if x and not (x == 0 and y == 0) then
-                        out[#out + 1] = { x = x, y = y }
-                    end
+                    if x and not (x == 0 and y == 0) then out[#out + 1] = { x = x, y = y } end
                 end
             end
         end
     end
-    M.static[spec.kind] = out
-    if cfg.debug then
-        guard.log(string.format("static %s (%s): %d", spec.kind, spec.class, #out))
+    return out
+end
+
+-- custom markers as the compass shows them (MIT lansbe/palworld-mod-minimap)
+local function scanCompassMarkers()
+    local list = guard.get(FindAllOf, "WBP_IngameCompass_CustomMarker_C")
+    local out = {}
+    if type(list) == "table" then
+        for _, w in ipairs(list) do
+            if guard.alive(w) then
+                local ok, x, y = pcall(rTarget, w)
+                if ok and type(x) == "number" and x == x and not (x == 0 and y == 0) then
+                    out[#out + 1] = { x = x, y = y }
+                end
+            end
+        end
+    end
+    return out
+end
+
+M.actorNext = {}
+
+function M.scanStatic(now, cfg)
+    if now < M.paused or not M.player.valid then return end
+    if now >= M.sweepNext then
+        M.sweepNext = now + 1.0
+        local found = sweepPoints(now, cfg)
+        local static = {}
+        for _, c in ipairs(markers.LIST) do
+            if c.src == "points" and cfg.markers[c.id].show then
+                static[c.id] = found[c.id]
+            end
+        end
+        -- fallbacks keep their last result between their own refreshes
+        for _, c in ipairs(markers.LIST) do
+            if c.src ~= "chars" and cfg.markers[c.id].show and not static[c.id] then
+                local useActor = c.actor and (c.src == "actor" or M.pointsOk == false)
+                local useCompass = c.id == "custom" and M.pointsOk ~= true
+                if useActor or useCompass then
+                    if now >= (M.actorNext[c.id] or 0) then
+                        M.actorNext[c.id] = now + math.max(cfg.staticInterval, c.every or 8)
+                        local l = useActor and scanActors(c.actor) or scanCompassMarkers()
+                        M.static[c.id] = l
+                        if cfg.debug then guard.log(string.format("fallback %s: %d", c.id, #l)) end
+                    end
+                    static[c.id] = M.static[c.id]
+                end
+            end
+        end
+        M.static = static
     end
 end
 
@@ -413,7 +574,8 @@ function M.reset()
     M.player.valid = false
     M.onTeleport(os.clock())
     M.paused = 0
-    M.staticNext = 0
+    M.sweepNext = 0
+    pointCache, typeNames, reported, M.pointsOk = {}, nil, false, nil
 end
 
 return M

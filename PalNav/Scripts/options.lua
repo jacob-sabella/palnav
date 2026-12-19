@@ -5,6 +5,7 @@
 -- still work. Option keys are the same names as in PalNav.settings.lua.
 
 local guard = require("guard")
+local markers = require("markers")
 
 local M = {}
 
@@ -40,19 +41,37 @@ local SCHEMA_OPTIONS = {
     slider("offsetX", "Distance from side", 0, 1500, 2, "Or press F7 and drag the map"),
     slider("offsetY", "Distance from top/bottom", 0, 900, 2),
 
-    { key = "secShow", type = "section", label = "Markers" },
-    onOff("showPlayers", "Other players"),
-    onOff("showOwnPals", "Your pals"),
-    onOff("showWildPals", "Wild pals"),
-    onOff("showAlphaPals", "Alpha pals"),
-    onOff("showBases", "Bases"),
-    onOff("showFastTravel", "Fast travel points"),
-    onOff("showDungeons", "Dungeons"),
-    onOff("showTowers", "Boss towers"),
-    onOff("showEnemyCamps", "Enemy camps"),
-    onOff("edgeClamp", "Pin far landmarks to the rim"),
-    slider("palRange", "Pal radius (metres)", 30, 500, 10),
 }
+
+-- one block per marker type: shown, range, pinned to the rim, distance label
+-- option keys are "<type>.show", "<type>.range", ... (cfg.markers[type])
+for _, c in ipairs(markers.LIST) do
+    SCHEMA_OPTIONS[#SCHEMA_OPTIONS + 1] = { key = "sec." .. c.id, type = "section", label = c.name }
+    SCHEMA_OPTIONS[#SCHEMA_OPTIONS + 1] = onOff(c.id .. ".show", "Show")
+    SCHEMA_OPTIONS[#SCHEMA_OPTIONS + 1] = slider(c.id .. ".range", "Range (metres, 0 = any distance)",
+        0, 5000, 10)
+    SCHEMA_OPTIONS[#SCHEMA_OPTIONS + 1] = onOff(c.id .. ".pin", "Keep on the rim when off the map")
+    SCHEMA_OPTIONS[#SCHEMA_OPTIONS + 1] = onOff(c.id .. ".label", "Distance label on the rim")
+    SCHEMA_OPTIONS[#SCHEMA_OPTIONS + 1] = slider(c.id .. ".size", "Icon size", 0.4, 3.0, 0.1)
+end
+
+-- read / write a setting by option key ("size" or "custom.range")
+local function getv(cfg, key)
+    local id, f = key:match("^([%w]+)%.(%w+)$")
+    if id and cfg.markers[id] then return cfg.markers[id][f] end
+    return cfg[key]
+end
+local function setv(cfg, key, v)
+    local id, f = key:match("^([%w]+)%.(%w+)$")
+    if id and cfg.markers[id] then
+        if type(v) ~= type(cfg.markers[id][f]) then return false end
+        cfg.markers[id][f] = v
+        return true
+    end
+    if cfg[key] == nil or type(v) ~= type(cfg[key]) then return false end
+    cfg[key] = v
+    return true
+end
 
 M.client = nil
 
@@ -80,7 +99,7 @@ function M.init(cfg, onChange)
     -- defaults mirror the current settings file, so the panel opens on
     -- what is actually in effect
     for _, o in ipairs(SCHEMA_OPTIONS) do
-        if o.type ~= "section" then o.default = cfg[o.key] end
+        if o.type ~= "section" then o.default = getv(cfg, o.key) end
     end
     local client = guard.get(Client.new, {
         id = "PalNav", title = "PalNav Minimap", options = SCHEMA_OPTIONS,
@@ -91,19 +110,14 @@ function M.init(cfg, onChange)
     -- values the player last applied in the menu win at boot
     for _, o in ipairs(SCHEMA_OPTIONS) do
         local v = client.values[o.key]
-        if v ~= nil and o.type ~= "section" and type(v) == type(cfg[o.key]) then
-            cfg[o.key] = v
-        end
+        if v ~= nil and o.type ~= "section" then setv(cfg, o.key, v) end
     end
 
     guard.try("options register", function() client:register() end)
     guard.try("options subscribe", function()
         client:subscribe(function(key, value, source)
             if source == "api" then return end
-            if cfg[key] ~= nil and type(value) == type(cfg[key]) then
-                cfg[key] = value
-                onChange(key)
-            end
+            if setv(cfg, key, value) then onChange(key) end
         end)
     end)
 end
@@ -112,8 +126,9 @@ end
 function M.sync(cfg, key)
     local c = M.client
     if not c or c.values[key] == nil then return end
-    if c.values[key] ~= cfg[key] then
-        guard.try("options sync", function() c:set(key, cfg[key]) end)
+    local v = getv(cfg, key)
+    if c.values[key] ~= v then
+        guard.try("options sync", function() c:set(key, v) end)
     end
 end
 

@@ -118,6 +118,36 @@ local statics = {
     PalBuildObjectBaseCampPoint = { mkChar("Base_1", pawnPos.X + 1500, pawnPos.Y - 1500) },
 }
 
+-- location points (the world map's data). Enum values are made up; PalNav
+-- must read them from the enum, never assume them.
+local LTYPES = { "Undefined", "PointFastTravel", "PointBaseCamp", "CustomMarker",
+                 "GuildMarker", "GuildPin", "Oilrig" }
+local function mkPoint(name, typeName, x, y)
+    local v
+    for i, n in ipairs(LTYPES) do if n == typeName then v = (i - 1) * 3 + 7 end end
+    local o = newObj(name)
+    o.GetType = function() calls = calls + 1; return v end
+    o.GetLocation = function() calls = calls + 1; return { X = x, Y = y, Z = 0 } end
+    o.GetAddress = function() return 0x10000 + #name * 977 + (x % 9973) end
+    o.GetClass = function() return newObj("PalLocationPointStatic") end
+    return o
+end
+local points = {
+    mkPoint("LP_FT_1", "PointFastTravel", pawnPos.X + 5000, pawnPos.Y + 5000),
+    mkPoint("LP_FT_2", "PointFastTravel", pawnPos.X + 900000, pawnPos.Y),
+    mkPoint("LP_Base", "PointBaseCamp", pawnPos.X + 1500, pawnPos.Y - 1500),
+    mkPoint("LP_Mark_near", "CustomMarker", pawnPos.X + 3000, pawnPos.Y),
+    mkPoint("LP_Mark_far", "CustomMarker", pawnPos.X + 900000, pawnPos.Y + 10),
+    mkPoint("LP_Guild", "GuildMarker", pawnPos.X - 4000, pawnPos.Y + 1000),
+    mkPoint("LP_Oil", "Oilrig", pawnPos.X, pawnPos.Y + 7000),   -- not shown
+}
+local ltypeEnum = newObj("EPalLocationType")
+ltypeEnum.ForEachName = function(_, fn)
+    for i, n in ipairs(LTYPES) do
+        fn({ ToString = function() return "EPalLocationType::" .. n end }, (i - 1) * 3 + 7)
+    end
+end
+
 -- libraries
 local wbl = newObj("Default__WidgetBlueprintLibrary")
 wbl.Create = function(_, w, c, owner)
@@ -148,6 +178,7 @@ function StaticFindObject(path)
     if path == "/Script/UMG.Default__WidgetLayoutLibrary" then return wll end
     if path == "/Script/Engine.Default__KismetRenderingLibrary" then return krl end
     if path:find("^/Game/") then return newObj("Tex:" .. path) end
+    if path == "/Script/Pal.EPalLocationType" then return ltypeEnum end
     return class(path)
 end
 function StaticConstructObject(c, outer)
@@ -160,6 +191,7 @@ function FindAllOf(name)
     if name == "PlayerController" then return { pc } end
     if name == "PalCharacter" then return chars end
     if statics[name] then return statics[name] end
+    if name == "PalLocationPoint" then return points end
     return nil
 end
 function FText(s) return s end
@@ -227,8 +259,23 @@ assert(#sources.players == 1, "expected one other player, got " .. #sources.play
 local kinds = {}
 for _, q in ipairs(sources.pals) do kinds[q.kind] = (kinds[q.kind] or 0) + 1 end
 assert(kinds.alpha == 1, "alpha pal not classified")
+assert(sources.pointsOk == true, "location point types should be readable")
 assert(sources.static.travel and #sources.static.travel == 2, "fast travel points missing")
 assert(sources.static.base and #sources.static.base == 1, "base missing")
+assert(sources.static.custom and #sources.static.custom == 2, "custom markers missing")
+assert(sources.static.guild and #sources.static.guild == 1, "guild marker missing")
+assert(not sources.static.enemyCamp, "enemy camps are off by default")
+-- the far custom marker (9 km) is pinned to the rim with its distance;
+-- the far fast travel point (range 600 m) is not drawn at all
+do
+    local shown = {}
+    for _, l in ipairs(render.state.labels) do
+        if l.on then shown[#shown + 1] = l.txt end
+    end
+    assert(#shown == 1 and shown[1] == "9.0km",
+        "expected one rim label '9.0km', got: " .. table.concat(shown, ", "))
+    io.stderr:write("rim labels: ", table.concat(shown, ", "), "\n")
+end
 local built = constructed
 
 -- steady state: measure calls per tick while walking and turning

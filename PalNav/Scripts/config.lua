@@ -6,6 +6,7 @@
 -- Edit it by hand while the game runs and press the reload key (F10).
 
 local guard = require("guard")
+local markers = require("markers")
 
 local M = {}
 
@@ -40,35 +41,16 @@ M.defaults = {
     playerIconSize   = 22,
     poiIconSize      = 15,
     palDotSize       = 6,
-    edgeClamp        = false,   -- pin off-map landmarks to the rim
-    pinPlayers       = true,    -- keep other players and alphas on the rim when far
 
-    -- marker categories
-    showPlayers      = true,
-    showOwnPals      = true,
-    showWildPals     = true,
-    showAlphaPals    = true,
-    showBases        = true,
-    showFastTravel   = true,
-    showDungeons     = true,
-    showTowers       = true,
-    showEnemyCamps   = false,
-
-    palRange         = 90,      -- metres; pals further than this are skipped
+    -- most pals drawn at once (nearest first; alphas always make the cut)
     maxPalIcons      = 30,
 
-    -- colours (R, G, B, 0..1). Synthwave by default.
-    colorWildPal     = { 1.00, 0.50, 0.22 },  -- sunset orange
-    colorOwnPal      = { 0.20, 1.00, 0.80 },  -- aqua
-    colorAlphaPal    = { 1.00, 0.18, 0.62 },  -- hot pink
-    colorRarePal     = { 1.00, 0.86, 0.25 },  -- gold
+    -- Per-marker-type settings live in the "markers" section of the
+    -- settings file (see markers.lua for the list and the defaults).
+
+    -- colours (R, G, B, 0..1). Synthwave by default. Marker colours are in
+    -- the "markers" section.
     colorPlayer      = { 0.10, 0.90, 1.00 },  -- cyan
-    colorOtherPlayer = { 0.72, 0.45, 1.00 },  -- lavender
-    colorTravel      = { 0.10, 0.90, 1.00 },
-    colorDungeon     = { 0.62, 0.32, 1.00 },
-    colorTower       = { 1.00, 0.18, 0.62 },
-    colorBase        = { 0.20, 1.00, 0.80 },
-    colorCamp        = { 1.00, 0.35, 0.30 },
     colorBezel       = { 1.00, 1.00, 1.00 },  -- multiplies ring.png's gradient
     colorNorth       = { 1.00, 0.30, 0.70 },
     colorBackdrop    = { 0.05, 0.02, 0.12 },
@@ -91,7 +73,16 @@ local OLD_DEFAULTS = {
     playerIconSize = 26, poiIconSize = 22, palDotSize = 9, edgeClamp = true,
     palRange = 150, maxPalIcons = 60, mapOpacity = 0.95, backdropOpacity = 0.85,
 }
-M.SETTINGS_VERSION = 2
+M.SETTINGS_VERSION = 3
+
+-- version 2 settings -> markers section (only values someone changed)
+local MIGRATE_SHOW = {
+    showPlayers = { "players" }, showOwnPals = { "ownPals" },
+    showWildPals = { "wildPals", "rarePals" }, showAlphaPals = { "alpha" },
+    showBases = { "base" }, showFastTravel = { "travel" }, showDungeons = { "dungeon" },
+    showTowers = { "tower" }, showEnemyCamps = { "enemyCamp" },
+}
+local MIGRATE_DEFAULT_SHOW = { showEnemyCamps = false }
 
 M.values = {}
 
@@ -158,7 +149,9 @@ function M.load()
         if chunk then
             local ok, t = pcall(chunk)
             if ok and type(t) == "table" then
-                local old = (tonumber(t.settingsVersion) or 1) < M.SETTINGS_VERSION
+                M.loaded = t
+                local old = (tonumber(t.settingsVersion) or 1) < 2
+                M.upgraded = (tonumber(t.settingsVersion) or 1) < M.SETTINGS_VERSION
                 for k, x in pairs(t) do
                     if M.defaults[k] ~= nil and sameType(x, M.defaults[k])
                        and not (old and OLD_DEFAULTS[k] == x) then
@@ -173,9 +166,36 @@ function M.load()
         end
     end
 
+    v.markers = markers.defaults()
+    if M.loaded then M.mergeMarkers(v.markers, M.loaded) end
+    M.loaded = nil
+
     M.values = v
     M.clamp()
     return v
+end
+
+-- copy the file's markers section (and old v2 switches) over the defaults
+function M.mergeMarkers(dst, t)
+    for key, ids in pairs(MIGRATE_SHOW) do
+        local def = MIGRATE_DEFAULT_SHOW[key]
+        if def == nil then def = true end
+        if type(t[key]) == "boolean" and t[key] ~= def then
+            for _, id in ipairs(ids) do dst[id].show = t[key] end
+        end
+    end
+    if type(t.palRange) == "number" and t.palRange ~= 150 and t.palRange ~= 90 then
+        dst.wildPals.range, dst.ownPals.range = t.palRange, t.palRange
+    end
+    if type(t.markers) ~= "table" then return end
+    for id, m in pairs(t.markers) do
+        local d = dst[id]
+        if d and type(m) == "table" then
+            for _, f in ipairs(markers.FIELDS) do
+                if m[f] ~= nil and type(m[f]) == type(d[f]) then d[f] = m[f] end
+            end
+        end
+    end
 end
 
 function M.clamp()
@@ -197,7 +217,6 @@ function M.clamp()
     lim("playerIconSize", 4, 200)
     lim("poiIconSize", 4, 200)
     lim("palDotSize", 2, 100)
-    lim("palRange", 10, 5000)
     lim("maxPalIcons", 0, 300)
     lim("moveInterval", 0.016, 1)
     lim("palInterval", 0.1, 10)
@@ -206,6 +225,25 @@ function M.clamp()
         v.corner = M.defaults.corner
     end
     if v.shape ~= "round" and v.shape ~= "square" then v.shape = M.defaults.shape end
+    -- markers: every type present and every field sane
+    if type(v.markers) ~= "table" then v.markers = markers.defaults() end
+    for _, c in ipairs(markers.LIST) do
+        local d = markers.default(c.id)
+        local m = v.markers[c.id]
+        if type(m) ~= "table" then m = d; v.markers[c.id] = m end
+        for _, f in ipairs(markers.FIELDS) do
+            if type(m[f]) ~= type(d[f]) then m[f] = d[f] end
+        end
+        if m.range ~= m.range or m.range < 0 then m.range = 0 end
+        if m.range > 0 and m.range < 5 then m.range = 5 end
+        m.size = math.max(0.2, math.min(5, m.size))
+        local ok = #m.color >= 3
+        for i = 1, 3 do
+            if type(m.color[i]) ~= "number" then ok = false; break end
+            m.color[i] = math.max(0, math.min(1, m.color[i]))
+        end
+        if not ok then m.color = d.color end
+    end
     -- colours: three numbers each, 0..1
     for k, d in pairs(M.defaults) do
         if k:sub(1, 5) == "color" or k == "terrainTint" then
@@ -268,6 +306,33 @@ function M.save()
             lines[#lines + 1] = string.format("    %s = %s,", k, serialize(M.values[k]))
         end
     end
+    -- marker types: one line each. Changed types are active; the rest are
+    -- listed as comments with their defaults.
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "    -- What the map shows, per marker type:"
+    lines[#lines + 1] = "    --   show   draw it at all"
+    lines[#lines + 1] = "    --   range  metres from you it is shown within (0 = any distance)"
+    lines[#lines + 1] = "    --   pin    beyond the map's edge but in range: keep it on the rim"
+    lines[#lines + 1] = "    --   label  show the distance next to pinned markers"
+    lines[#lines + 1] = "    --   size   icon size multiplier;  color  { R, G, B } 0..1"
+    lines[#lines + 1] = "    markers = {"
+    local width = 0
+    for _, c in ipairs(markers.LIST) do width = math.max(width, #c.id) end
+    for _, c in ipairs(markers.LIST) do
+        local m = M.values.markers[c.id]
+        local d = markers.default(c.id)
+        local changed = false
+        for _, f in ipairs(markers.FIELDS) do
+            if not same(m[f], d[f]) then changed = true end
+        end
+        local body = string.format("{ show = %-5s, range = %-4s, pin = %-5s, label = %-5s, size = %s, color = %s },",
+            tostring(m.show), serialize(m.range), tostring(m.pin), tostring(m.label),
+            serialize(m.size), serialize(m.color))
+        local name = c.id .. string.rep(" ", width - #c.id)
+        lines[#lines + 1] = string.format("    %s    %s = %s  -- %s",
+            changed and "" or "-- ", name, body, c.name)
+    end
+    lines[#lines + 1] = "    },"
     lines[#lines + 1] = ""
     lines[#lines + 1] = "    -- defaults:"
     for _, l in ipairs(rest) do lines[#lines + 1] = l end
