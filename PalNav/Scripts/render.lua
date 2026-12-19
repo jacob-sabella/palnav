@@ -364,6 +364,13 @@ function M.build(pc, cfg, dir)
         if not t then t, badge = S.tex.dot, false end
         S.cat[c.id] = { tex = t, badge = badge }
     end
+    -- the 17 icons a custom or guild marker can carry (IconType 0..16):
+    -- the game's compass sheet T_icon_compass_00..16
+    S.markerIcons = {}
+    for i = 0, 16 do
+        local tx = gameTexture(ui(string.format("T_icon_compass_%02d", i)))
+        if tx then S.markerIcons[i] = { tex = tx, badge = true } end
+    end
 
     -- backdrop
     if round then
@@ -414,7 +421,7 @@ function M.build(pc, cfg, dir)
     S.poolN = n
     S.labels = {}
     for i = 1, LABELS do
-        local l = newText(frameW, 20, 7)
+        local l = newText(frameW, 20, 10)
         if l then
             show(l, false)
             pcall(rAlign, l.s, 0.5, 0.5)
@@ -756,10 +763,12 @@ function M.update(cfg, src, now)
             local m = M_[c.id]
             if list and m.show then
                 local look = S.cat[c.id]
+                local icons = S.markerIcons
                 local sz = poi * m.size
                 for i = 1, #list do
                     local q = list[i]
-                    marker(m, look, q.x, q.y, 0, half, r, round, scale, rot, px, py, sz)
+                    local lk = (q.icon and icons and icons[q.icon]) or look
+                    marker(m, lk, q.x, q.y, 0, half, r, round, scale, rot, px, py, sz)
                 end
             end
         end
@@ -872,7 +881,7 @@ function M.setEditing(on, cfg)
     show(S.grip, on)
     show(S.hint, on)
     if on then
-        text(S.hint, "drag to move  /  drag the grip to resize  /  scroll to zoom\n"
+        text(S.hint, "drag to move  /  drag the grip to resize  /  PgUp PgDn zoom\n"
             .. "F8 rotate  /  F9 shape  /  F11 settings  /  F7 done")
     end
     M.applyLayout(cfg, true)

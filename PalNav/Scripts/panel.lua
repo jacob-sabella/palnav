@@ -20,12 +20,12 @@ local Z = 110
 local SHARED = "PalNav.Panel"
 
 -- palette (synthwave, matching the map)
-local BG      = { 0.04, 0.02, 0.10, 0.94 }
+local BG      = { 0.03, 0.02, 0.07, 0.97 }
 local EDGE    = { 1.00, 0.18, 0.62, 1.00 }
 local TITLE   = { 1.00, 0.55, 0.85 }
-local TEXT    = { 0.92, 0.90, 1.00 }
-local DIM     = { 0.55, 0.52, 0.70 }
-local BTN     = { 0.16, 0.10, 0.30, 1.0 }
+local TEXT    = { 1.00, 1.00, 1.00 }
+local DIM     = { 0.72, 0.70, 0.86 }
+local BTN     = { 0.22, 0.16, 0.40, 1.0 }
 local BTN_ON  = { 0.10, 0.75, 0.90, 1.0 }
 local DARK    = { 0.03, 0.02, 0.08 }
 
@@ -95,7 +95,7 @@ end
 local function label(str, x, y, wd, sz, c)
     local t = mkText(str, sz or 11, c)
     if t then
-        place(P.canvas, t.w, x, y, wd, 20, 2)
+        place(P.canvas, t.w, x, y, wd, math.floor((sz or 11) * 1.7), 2)
         pcall(function() t.w:SetVisibility(VIS.hitTestInvisible) end)
     end
     return t
@@ -114,7 +114,7 @@ local function button(caption, x, y, wd, ht, onClick)
     local w = new("Button")
     if not w then return nil end
     place(P.canvas, w, x, y, wd, ht, 3)
-    local t = mkText(caption, 10, TEXT)
+    local t = mkText(caption, 13, TEXT)
     if t then pcall(function() w:SetContent(t.w) end) end
     local b = { w = w, t = t, click = onClick, was = false }
     btnColor(b, BTN)
@@ -152,18 +152,21 @@ end
 -- -------------------------------------------------------------------
 -- build
 -- -------------------------------------------------------------------
-local W, ROW = 600, 24
+local W, ROW = 800, 30
+local FONT = 14     -- row labels and values
+local SMALL = 11    -- column headers, hints
 local changed = nil   -- set by click handlers: { layout = bool, markers = bool }
 
 local function mark(kind) changed = changed or {}; changed[kind] = true end
 
 local function stepper(x, y, get, set, fmt, kind)
     local val
-    local minus = button("-", x, y, 26, ROW - 4, function()
+    local minus = button("-", x, y, 32, ROW - 4, function()
         set(-1); mark(kind)
     end)
-    val = label("", x + 30, y + 2, 70, 11, TEXT)
-    local plus = button("+", x + 104, y, 26, ROW - 4, function()
+    val = label("", x + 38, y + 3, 80, FONT, TEXT)
+    pcall(function() val.w:SetJustification(1) end)   -- centred
+    local plus = button("+", x + 122, y, 32, ROW - 4, function()
         set(1); mark(kind)
     end)
     local row = { kind = "stepper", val = val, get = get, fmt = fmt }
@@ -173,7 +176,7 @@ end
 
 local function toggle(x, y, get, set, kind, onColor)
     local b
-    b = button("", x, y, 46, ROW - 4, function()
+    b = button("", x, y, 56, ROW - 4, function()
         set(not get()); mark(kind)
     end)
     P.rows[#P.rows + 1] = { kind = "toggle", b = b, get = get, onColor = onColor }
@@ -182,7 +185,7 @@ end
 local function choice(x, y, opts, get, set, kind)
     local bs = {}
     for i, o in ipairs(opts) do
-        bs[i] = button(o[2], x + (i - 1) * 74, y, 70, ROW - 4, function()
+        bs[i] = button(o[2], x + (i - 1) * 96, y, 90, ROW - 4, function()
             set(o[1]); mark(kind)
         end)
     end
@@ -208,7 +211,7 @@ local function build(pc, cfgRef, actions)
 
     -- layout: general block, then the marker table
     local general = 7
-    local H = 64 + general * ROW + 34 + #markers.LIST * ROW + 50
+    local H = 72 + general * ROW + 34 + #markers.LIST * ROW + 64
 
     -- the panel canvas, centred on screen
     local canvas = new("CanvasPanel")
@@ -232,19 +235,19 @@ local function build(pc, cfgRef, actions)
 
     local cfg = function() return cfgRef() end
 
-    label("PALNAV  SETTINGS", 20, 16, 300, 15, TITLE)
-    button("Move / resize map", W - 250, 14, 150, 24, function() actions.edit() end)
-    button("Close", W - 92, 14, 72, 24, function() actions.close() end)
+    label("PALNAV  SETTINGS", 28, 18, 360, 20, TITLE)
+    button("Move / resize map", W - 330, 18, 200, 30, function() actions.edit() end)
+    button("Close", W - 120, 18, 92, 30, function() actions.close() end)
 
     -- general
-    local y = 58
+    local y = 72
     local function row(name)
-        label(name, 24, y + 2, 200, 11, TEXT)
+        label(name, 28, y + 3, 280, FONT, TEXT)
         local yy = y
         y = y + ROW
         return yy
     end
-    local X = 230
+    local X = 330
     local ry = row("Map size")
     stepper(X, ry, function() return cfg().size end,
         function(d) cfg().size = cfg().size + d * 20 end,
@@ -273,18 +276,21 @@ local function build(pc, cfgRef, actions)
 
     -- marker table
     y = y + 10
-    local cx = { name = 24, show = 230, range = 300, pin = 450, lab = 520 }
-    label("MARKER", cx.name, y, 150, 9, DIM)
-    label("SHOW", cx.show, y, 60, 9, DIM)
-    label("RANGE", cx.range + 34, y, 80, 9, DIM)
-    label("RIM", cx.pin + 8, y, 50, 9, DIM)
-    label("DIST", cx.lab + 6, y, 50, 9, DIM)
-    y = y + 20
+    local cx = { name = 52, show = 330, range = 420, pin = 610, lab = 700 }
+    label("MARKER", cx.name, y, 200, SMALL, DIM)
+    label("SHOW", cx.show + 6, y, 80, SMALL, DIM)
+    label("RANGE", cx.range + 52, y, 100, SMALL, DIM)
+    label("ON RIM", cx.pin - 2, y, 80, SMALL, DIM)
+    label("DISTANCE", cx.lab - 14, y, 90, SMALL, DIM)
+    y = y + 24
     for _, c in ipairs(markers.LIST) do
         local id = c.id
         local m = function() return cfg().markers[id] end
-        local nameT = label(c.name, cx.name, y + 2, 200, 11, TEXT)
-        P.rows[#P.rows + 1] = { kind = "swatch", t = nameT, get = function() return m().color end }
+        label(c.name, cx.name, y + 3, 270, FONT, TEXT)
+        -- colour swatch: names stay white so every row is readable
+        local sw = new("Border")
+        place(P.canvas, sw, 28, y + 8, 14, 14, 2)
+        P.rows[#P.rows + 1] = { kind = "swatch", w = sw, get = function() return m().color end }
         toggle(cx.show, y, function() return m().show end, function(v) m().show = v end, "markers")
         stepper(cx.range, y, function() return m().range end,
             function(d) m().range = stepRange(m().range, d) end, fmtRange, "markers")
@@ -294,10 +300,10 @@ local function build(pc, cfgRef, actions)
     end
 
     y = y + 10
-    button("Reset markers to defaults", 24, y, 200, 24, function()
+    button("Reset markers to defaults", 28, y, 260, 30, function()
         cfg().markers = markers.defaults(); mark("markers")
     end)
-    label("F11 closes  /  saved automatically", W - 250, y + 4, 240, 9, DIM)
+    label("F11 closes  /  saved automatically", W - 330, y + 6, 310, SMALL, DIM)
 
     guard.get(function() widget:AddToViewport(Z) end)
     return true
@@ -318,7 +324,10 @@ local function refresh()
                 textColor(r.bs[i].t, on and DARK or TEXT)
             end
         elseif r.kind == "swatch" then
-            textColor(r.t, r.get())
+            local c = r.get()
+            if r.col ~= c then
+                color(c, 1.0); pcall(function() r.w:SetBrushColor(LC) end); r.col = c
+            end
         end
     end
 end

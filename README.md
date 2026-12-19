@@ -28,7 +28,7 @@ zoom from 30 m to 2 km.
 | Key | Does |
 |---|---|
 | F6 | show or hide |
-| F7 | edit mode: drag the map, drag the grip to resize, scroll to zoom; F7 again saves |
+| F7 | edit mode: drag the map, drag the grip to resize, Page Up/Down to zoom; F7 again saves |
 | F8 | rotate with camera / north up |
 | F9 | round / square |
 | Page Up / Page Down | zoom |

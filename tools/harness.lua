@@ -304,6 +304,15 @@ do
     for _, l in ipairs(render.state.labels) do
         if l.on then shown[#shown + 1] = l.txt end
     end
+    local iconSeen = {}
+    for _, e in ipairs(render.state.pool) do
+        if e.on and e.fg.tex then
+            local n = e.fg.tex.__name or ""
+            local k = n:match("T_icon_compass_(%d%d)")
+            if k then iconSeen[k] = true end
+        end
+    end
+    assert(iconSeen["00"] and iconSeen["01"], "custom markers should use their in-game icons")
     assert(#shown == 1 and shown[1] == "9.0km",
         "expected one rim label '9.0km', got: " .. table.concat(shown, ", "))
     io.stderr:write("rim labels: ", table.concat(shown, ", "), "\n")
@@ -378,8 +387,11 @@ assert(render.state.built, "widget should come back after the pawn returns")
 -- settings panel (F11): open, click real buttons, close
 do
     local panel = require("panel")
+    callLog.SetInputMode_UIOnlyEx, callLog.SetUserFocus = 0, 0
     binds.F11(); step(2)
     assert(panel.open, "F11 did not open the settings panel")
+    assert((callLog.SetInputMode_UIOnlyEx or 0) > 0, "panel must take UI-only input")
+    assert((callLog.SetUserFocus or 0) > 0, "panel must take keyboard focus")
     local P = panel.state
     local function click(i)
         local b = P.buttons[i].w

@@ -46,15 +46,40 @@ local function viewport(pc)
     return nil
 end
 
-local function cursor(pc, on)
+-- Explicit control: while a PalNav screen is open the input mode is UI
+-- only, with keyboard focus on PalNav's widget. The game receives no mouse
+-- or keyboard input at all, so the first click lands on PalNav rather than
+-- on the game, and nothing reaches your character. UE4SS key binds (F6-F11)
+-- are read below the game's input and keep working.
+local focusWidget = nil
+
+local function cursor(pc, on, flush)
     pcall(function() pc.bShowMouseCursor = on end)
     local _, b = lib()
     if not b then return end
     if on then
-        pcall(function() b:SetInputMode_GameAndUIEx(pc, nil, 0, false) end)
+        local w = focusWidget
+        if w and not guard.alive(w) then w = nil end
+        if w then pcall(function() w.bIsFocusable = true end) end
+        local ok = pcall(function() b:SetInputMode_UIOnlyEx(pc, w, 0, flush ~= false) end)
+        if not ok then
+            pcall(function() b:SetInputMode_GameAndUIEx(pc, w, 0, false) end)
+        end
+        if w then pcall(function() w:SetUserFocus(pc) end) end
     else
         pcall(function() b:SetInputMode_GameOnly(pc) end)
     end
+end
+
+-- which widget takes keyboard focus while a PalNav screen is open
+function M.setFocus(w) focusWidget = w end
+
+-- the game sometimes resets the input mode (menus, prompts); put ours back
+local reassertAt = 0
+function M.reassert(pc, now)
+    if pc == nil or now < reassertAt then return end
+    reassertAt = now + 0.5
+    cursor(pc, true, false)
 end
 
 -- top-left of the map in viewport UI units
@@ -84,7 +109,7 @@ end
 -- the same flag so a hot reload gives the mouse back
 function M.cursor(pc, on)
     shareEditing(on)
-    if pc then cursor(pc, on) end
+    if pc then cursor(pc, on, true) end
 end
 
 -- after a hot reload in edit mode, give the mouse back to the game
@@ -99,8 +124,9 @@ function M.enter(pc, cfg)
     shareEditing(true)
     M.active = true
     drag = nil
-    cursor(pc, true)
     render.setEditing(true, cfg)
+    focusWidget = render.state.widget
+    cursor(pc, true, true)
 end
 
 function M.exit(pc, cfg)
@@ -108,6 +134,7 @@ function M.exit(pc, cfg)
     M.active = false
     drag = nil
     if pc then cursor(pc, false) end
+    focusWidget = nil
     render.setEditing(false, cfg)
 end
 

@@ -216,7 +216,7 @@ function M.readCustomMarkers()
         lm.CustomMarkers:ForEach(function(_, v)
             local d = val(v)
             local x, y = vec(d.IconLocation)
-            if x then out[#out + 1] = { x = x, y = y } end
+            if x then out[#out + 1] = { x = x, y = y, icon = tonumber(d.IconType) } end
         end)
     end)
     if not ok then
@@ -292,7 +292,7 @@ function M.readGuild()
             guild.GuildMarkers:ForEach(function(_, e)
                 local d = val(e)
                 local x, y = vec(d.IconLocation)
-                if x then out[#out + 1] = { x = x, y = y } end
+                if x then out[#out + 1] = { x = x, y = y, icon = tonumber(d.IconType) } end
             end)
         end)
         if not ok then
@@ -764,7 +764,7 @@ function M.readCustomMarkers()
         lm.CustomMarkers:ForEach(function(_, v)
             local d = val(v)
             local x, y = vec(d.IconLocation)
-            if x then out[#out + 1] = { x = x, y = y } end
+            if x then out[#out + 1] = { x = x, y = y, icon = tonumber(d.IconType) } end
         end)
     end)
     if not ok then
@@ -840,7 +840,7 @@ function M.readGuild()
             guild.GuildMarkers:ForEach(function(_, e)
                 local d = val(e)
                 local x, y = vec(d.IconLocation)
-                if x then out[#out + 1] = { x = x, y = y } end
+                if x then out[#out + 1] = { x = x, y = y, icon = tonumber(d.IconType) } end
             end)
         end)
         if not ok then

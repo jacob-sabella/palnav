@@ -91,6 +91,7 @@ end
 local function closePanel()
     if not panel.open then return end
     panel.hide()
+    edit.setFocus(nil)
     edit.cursor(currentPC(), false)
     config.save(); saveAt = nil
 end
@@ -103,7 +104,10 @@ local function openPanel()
         close = closePanel,
         edit = function() closePanel(); push("edit") end,
     })
-    if ok then edit.cursor(pc, true) end
+    if ok then
+        edit.setFocus(panel.state.widget)
+        edit.cursor(pc, true)
+    end
 end
 
 local ACTIONS = {
@@ -198,6 +202,7 @@ local perFrameEdit = false
 local function editStep()
     if not render.state.built then return end
     local pc = currentPC()
+    edit.reassert(pc, os.clock())
     if edit.tick(pc, cfg, config) then
         for _, k in ipairs(layoutKeys) do options.sync(cfg, k) end
         render.applyLayout(cfg)
@@ -209,6 +214,7 @@ end
 
 -- settings panel: poll its buttons, apply what changed
 local function panelStep()
+    edit.reassert(currentPC(), os.clock())
     local ch = panel.tick()
     if not ch then return end
     config.clamp()
