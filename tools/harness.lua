@@ -89,12 +89,14 @@ pc.GetWorld = function() return world end
 pc.WasInputKeyJustPressed = function(_, k) calls = calls + 1; return false end
 
 local PLAYER_NAMES = { BP_Player_Male_C_4 = "Kestrel", BP_Player_Female_C_5 = "Night Owl" }
+local PLAYER_UIDS = { BP_Player_Male_C_4 = 7, BP_Player_Female_C_5 = 8 }
 local function mkChar(name, x, y, cls)
     local c = newObj(name, { __classes = cls or {} })
     if PLAYER_NAMES[name] then
         local n = PLAYER_NAMES[name]
         c.PlayerState = { GetPlayerName = function() calls = calls + 1
-            return { ToString = function() return n end } end }
+            return { ToString = function() return n end } end,
+            PlayerUId = { A = PLAYER_UIDS[name], B = 0, C = 0, D = 1 } }
     end
     c.__pos = { X = x, Y = y, Z = 0 }
     c.K2_GetActorLocation = function(self) calls = calls + 1; return self.__pos end
@@ -142,7 +144,7 @@ local function mkState(name, uid, x, y)
 end
 statics.PalPlayerState = {
     mkState("Me", 42, pawnPos.X, pawnPos.Y),                        -- me: skipped
-    mkState("Kestrel", 7, pawnPos.X + 20000, pawnPos.Y),            -- near: the character wins
+    mkState("Kestrel", 7, pawnPos.X + 30000, pawnPos.Y),            -- near, cached 100 m behind: one copy
     mkState("Far Rider", 9, pawnPos.X + 500000, pawnPos.Y + 10000), -- 5 km: only here
 }
 

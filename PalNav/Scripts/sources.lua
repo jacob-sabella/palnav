@@ -159,6 +159,21 @@ end
 -- -------------------------------------------------------------------
 local palCache = {}   -- actor name -> { kind, at }
 local playerNames = {} -- actor name -> display name, or { retry = time }
+local playerIds = {}   -- actor name -> player uid key (matches the player state)
+
+local function rPlayerUid(a)
+    local g = a.PlayerState.PlayerUId
+    local k = string.format("%x:%x:%x:%x", g.A, g.B, g.C, g.D)
+    if k == "0:0:0:0" then return nil end
+    return k
+end
+local function playerId(a, name)
+    local k = playerIds[name]
+    if k then return k end
+    k = guard.get(rPlayerUid, a)
+    if type(k) == "string" then playerIds[name] = k end
+    return k
+end
 
 -- read once per player; a failed read is retried every few seconds
 local function playerName(a, name, now)
@@ -349,7 +364,7 @@ function M.scanCharacters(now, cfg)
                         if d2 <= R2.player then
                             players[#players + 1] = { x = x, y = y,
                                 yaw = guard.get(rActorYaw, a) or 0,
-                                name = playerName(a, name, now) }
+                                name = playerName(a, name, now), id = playerId(a, name) }
                         end
                     elseif kind ~= "npc" and kind ~= "pending" and d2 <= (R2[kind] or -1) then
                         count = count + 1
@@ -401,11 +416,15 @@ function M.scanCharacters(now, cfg)
         for i = 1, #far do
             local f = far[i]
             local dup = false
+            -- same player: same uid (the reliable key), else the same name.
+            -- Not by distance: the cached location can lag well behind.
             for j = 1, n do
                 local q = players[j]
                 local dx, dy = q.x - f.x, q.y - f.y
-                if (f.name and q.name == f.name) or dx * dx + dy * dy < 3000 * 3000 then
+                if (q.id and q.id == f.id) or (f.name and q.name == f.name)
+                   or (not q.id and not q.name and dx * dx + dy * dy < 15000 * 15000) then
                     dup = true
+                    if not q.name then q.name = f.name end
                     break
                 end
             end
