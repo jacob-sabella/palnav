@@ -33,6 +33,7 @@ zoom from 30 m to 2 km.
 | F9 | round / square |
 | Page Up / Page Down | zoom |
 | F10 | reload the settings file |
+| F11 | settings panel |
 
 When you let go of the map, it snaps to the nearest screen corner, so it stays
 in place at any resolution.
@@ -57,7 +58,9 @@ The `markers` section has one line per marker type:
 - `size` and `color`.
 
 Custom markers, guild markers, tracked quests and other players are shown at
-any distance by default, pinned to the rim with their distance. Edit it while the game runs and press F10. The file lives
+any distance by default, pinned to the rim with their distance.
+
+Edit the file while the game runs and press F10. The file lives
 outside the mod folder, so updating the mod keeps it. If Native Mod Options is
 installed, the common settings also appear in the game's own options screen.
 
