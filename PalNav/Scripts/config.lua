@@ -28,6 +28,8 @@ M.defaults = {
 
     shape            = "round", -- round or square
     rotate           = false,   -- true: map turns so your view is always up
+    panX             = 0,       -- where you sit on the map, as a fraction of its
+    panY             = 0,       --   radius from the centre (edit mode: drag the map)
     opacity          = 1.0,     -- whole widget
     mapOpacity       = 0.95,    -- terrain only
     backdropOpacity  = 0.85,
@@ -217,6 +219,8 @@ function M.clamp()
     lim("borderSize", 0, 20)
     lim("iconScale", 0.25, 5)
     lim("textScale", 0.5, 3)
+    lim("panX", -0.85, 0.85)
+    lim("panY", -0.85, 0.85)
     lim("playerIconSize", 4, 200)
     lim("poiIconSize", 4, 200)
     lim("palDotSize", 2, 100)

@@ -409,19 +409,50 @@ do
     assert(not render.state.tipOn, "tooltip should hide away from icons")
     mouse.X, mouse.Y = sx, sy
 end
-render.state.moveBtn.w.__pressed = true
+-- move with the MOVE handle; one missed poll mid-drag must not drop it
+local bar = render.state.barBtn.w
+assert(bar.__vis == 0, "MOVE handle should be clickable in edit mode")
+bar.__pressed = true
 mouse.X, mouse.Y = 1700, 150; step(1)
+mouse.X, mouse.Y = 900, 500; step(2)
+bar.__pressed = false; step(1)          -- a single dropped frame
+bar.__pressed = true
 mouse.X, mouse.Y = 300, 900; step(3)
-render.state.moveBtn.w.__pressed = false; step(1)
+assert(require("edit").dragging(), "drag should survive one missed frame")
+bar.__pressed = false; step(4)
 assert(config.values.corner == "BL", "snap expected BL, got " .. config.values.corner)
+
+-- pan: dragging the map body offsets the view and keeps it
+local ox, oy = config.values.offsetX, config.values.offsetY
+local body = render.state.moveBtn.w
+body.__pressed = true
+mouse.X, mouse.Y = 400, 800; step(1)
+mouse.X, mouse.Y = 460, 800; step(3)
+body.__pressed = false; step(4)
+assert(config.values.panX > 0.1, "dragging the map should pan it, panX=" .. config.values.panX)
+assert(config.values.offsetX == ox and config.values.offsetY == oy, "panning must not move the widget")
+assert(render.state.centerBtn.vis == 0, "CENTER should appear once panned")
+step(30, 0.033, true)   -- walking: the pan stays
+assert(config.values.panX > 0.1, "pan should stay while you move")
+-- CENTER click recentres
+local cb = render.state.centerBtn.w
+cb.__pressed = true; step(1); cb.__pressed = false; step(2)
+assert(config.values.panX == 0 and config.values.panY == 0, "CENTER should recentre")
+-- pan again and keep it through leaving edit mode
+body.__pressed = true
+mouse.X, mouse.Y = 400, 800; step(1)
+mouse.X, mouse.Y = 400, 860; step(3)
+body.__pressed = false; step(4)
+local keptY = config.values.panY
 -- resize with the grip
 local before = config.values.size
 render.state.gripBtn.w.__pressed = true
 mouse.X, mouse.Y = 500, 900; step(1)
 mouse.X, mouse.Y = 560, 840; step(2)
-render.state.gripBtn.w.__pressed = false; step(1)
+render.state.gripBtn.w.__pressed = false; step(4)
 binds.F7(); step(2)
 assert(not require("edit").active, "edit mode did not end")
+assert(config.values.panY == keptY and keptY > 0.1, "pan should be kept after edit mode")
 assert(render.state.widget.__vis == 3, "after editing the widget must ignore the mouse again")
 assert(render.state.widget.__z == -10, "after editing the widget must go back under the HUD")
 

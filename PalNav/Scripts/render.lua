@@ -347,6 +347,24 @@ local function newText(parent, z, sz)
     return r
 end
 
+-- a visible pill button with a caption (edit mode: MOVE, CENTER)
+local PILL = { 0.10, 0.06, 0.22, 0.88 }
+local function pillButton(parent, z, caption, cfg)
+    local r = add(parent, new("Button"), z)
+    if r then
+        color(PILL); pcall(rBtnColor, r.w)
+        local t = new("TextBlock")
+        if t then
+            pcall(rFontSize, t, fs(cfg, 10))
+            pcall(rText, t, caption)
+            color({ 0.55, 0.95, 1.0 }, 1.0); pcall(rTextColor, t)
+            pcall(function() r.w:SetContent(t) end)
+        end
+        vis(r, VIS.collapsed)
+    end
+    return r
+end
+
 local function newButton(parent, z)
     local r = add(parent, new("Button"), z)
     if r then
@@ -513,6 +531,8 @@ function M.build(pc, cfg, dir)
     brush(S.grip, S.tex.handle)
     show(S.grip, false)
     S.gripBtn = newButton(frameW, 96)
+    S.barBtn = pillButton(frameW, 97, "MOVE", cfg)
+    S.centerBtn = pillButton(frameW, 97, "CENTER", cfg)
 
     -- outside the frame
     S.toast = newText(root, 5, fs(cfg, 16))
@@ -662,6 +682,11 @@ function M.applyLayout(cfg, force)
     end
     rect(S.grip, gx, gy, g, g)
     rect(S.gripBtn, gx - 6, gy - 6, g + 12, g + 12)
+    -- MOVE sits near the top inside the bezel, CENTER under it
+    local bw, bh = 76 * cfg.textScale, 22 * cfg.textScale
+    local by = S.shape == "round" and sz * 0.14 or 10
+    rect(S.barBtn, half - bw / 2, by, bw, bh)
+    rect(S.centerBtn, half - bw / 2, by + bh + 4, bw, bh)
 
     -- toast and hint sit just outside the map, toward the screen centre
     local below = a[2] == 0
@@ -753,12 +778,16 @@ local function hit(cx, cy, sz, id, name, d2)
     h.x, h.y, h.r, h.id, h.name, h.d = cx, cy, sz / 2, id, name, math.sqrt(d2)
 end
 
+-- where the player sits relative to the map centre (UI units): the pan
+local OX, OY = 0, 0
+
 local function marker(m, look, x, y, ang, half, r, round, scale, rot, px, py, sz, alpha, id, name)
     local wx, wy = x - px, y - py
     local d2 = wx * wx + wy * wy
     if m.range > 0 and d2 > (m.range * 100) ^ 2 then return end
     local dx, dy = map.delta(x, y, px, py, scale)
     dx, dy = map.rotate(dx, dy, rot)
+    dx, dy = dx + OX, dy + OY
     local lim = r - sz * 0.6
     local inside
     if round then inside = dx * dx + dy * dy <= lim * lim
@@ -813,6 +842,7 @@ function M.update(cfg, src, now)
     local scale = r / (cfg.range * 100)          -- UI units per world unit
     local rot = cfg.rotate and -p.yaw or 0
     local px, py = p.x, p.y
+    OX, OY = (cfg.panX or 0) * r, (cfg.panY or 0) * r
 
     -- learn how far the map texture can be magnified before it turns to mush
     if S.terrainTex and not S.tpm and S.sizeTries < 5 then
@@ -830,7 +860,7 @@ function M.update(cfg, src, now)
         local inside = map.inside(px, py)
         local side = map.span() * scale
         local u, v = map.toUV(px, py)
-        local left, top = half - u * side, half - v * side
+        local left, top = half + OX - u * side, half + OY - v * side
         for _, st in ipairs(S.strips) do
             local ir = st.i
             if inside then
@@ -849,7 +879,7 @@ function M.update(cfg, src, now)
     if S.cone then
         local on = cfg.viewCone and S.tex.cone ~= nil
         if on then
-            rect(S.cone, half - coneSz / 2, half - coneSz / 2, coneSz, coneSz)
+            rect(S.cone, half + OX - coneSz / 2, half + OY - coneSz / 2, coneSz, coneSz)
             pivot(S.cone, 0.5, 0.5)
             angle(S.cone, p.yaw + rot)
             tint(S.cone, cfg.colorPlayer, 0.5)
@@ -934,7 +964,7 @@ function M.update(cfg, src, now)
 
     -- the player
     local ps = cfg.playerIconSize * is
-    rect(S.player, half - ps / 2, half - ps / 2, ps, ps)
+    rect(S.player, half + OX - ps / 2, half + OY - ps / 2, ps, ps)
     pivot(S.player, 0.5, 0.5)
     angle(S.player, p.yaw + rot)
     tint(S.player, cfg.colorPlayer, 1.0)
@@ -1088,22 +1118,33 @@ function M.setEditing(on, cfg)
     end
     vis(S.moveBtn, on and VIS.visible or VIS.collapsed)
     vis(S.gripBtn, on and VIS.visible or VIS.collapsed)
+    vis(S.barBtn, on and VIS.visible or VIS.collapsed)
+    M.showCenter(on and ((cfg.panX or 0) ~= 0 or (cfg.panY or 0) ~= 0))
     show(S.grip, on)
     show(S.hint, on)
     if on then
-        text(S.hint, "drag · grip resizes · PgUp/PgDn zoom · F11 settings · F7 done")
+        text(S.hint, "drag map: pan · MOVE: move · grip: resize · PgUp/PgDn zoom · F7 done")
     end
     M.applyLayout(cfg, true)
 end
 
+function M.showCenter(on)
+    vis(S.centerBtn, on and VIS.visible or VIS.collapsed)
+end
+
+-- pressed state of the edit handles: pan (map body), size (grip),
+-- move (MOVE pill), center (CENTER pill)
 function M.buttons()
-    local mv = S.moveBtn and guard.get(rPressed, S.moveBtn.w) == true
+    local pan = S.moveBtn and guard.get(rPressed, S.moveBtn.w) == true
     local gr = S.gripBtn and guard.get(rPressed, S.gripBtn.w) == true
     local hv = S.gripBtn and guard.get(rHovered, S.gripBtn.w) == true
+    local mv = S.barBtn and guard.get(rPressed, S.barBtn.w) == true
+    local ct = S.centerBtn and S.centerBtn.vis == VIS.visible
+        and guard.get(rPressed, S.centerBtn.w) == true
     if S.grip then
         tint(S.grip, (gr or hv) and EDIT_BORDER or WHITE, 1.0)
     end
-    return mv, gr
+    return pan, gr, mv, ct
 end
 
 return M

@@ -12,6 +12,9 @@ local render = require("render")
 
 local M = { active = false }
 
+local drag = nil  -- the drag in progress: { mode, mx, my, x, y, size, ... }
+function M.dragging() return drag ~= nil end
+
 local wll, wbl
 local function lib()
     if not guard.alive(wll) then wll = guard.get(StaticFindObject, "/Script/UMG.Default__WidgetLayoutLibrary") end
@@ -91,9 +94,14 @@ function M.setFocus(w) focusWidget = w end
 
 -- the game sometimes resets the input mode (menus, prompts); put ours back
 local reassertAt = 0
+-- Only when the game has actually taken input back (its cursor went away),
+-- and never mid-drag: re-applying focus makes Slate drop the mouse capture,
+-- which is what used to end drags after half a second.
 function M.reassert(pc, now)
-    if pc == nil or now < reassertAt then return end
+    if pc == nil or now < reassertAt or drag ~= nil then return end
     reassertAt = now + 0.5
+    local ok, shown = pcall(function() return pc.bShowMouseCursor end)
+    if ok and shown == true then return end
     cursor(pc, true, false)
 end
 
@@ -114,7 +122,6 @@ local function setTopLeft(cfg, x, y, vw, vh)
     cfg.offsetY = math.floor(math.max(0, bottom and (vh - y - cfg.size) or y) + 0.5)
 end
 
-local drag = nil  -- { mode, mx, my, x, y, size }
 
 local function shareEditing(on)
     if ModRef then pcall(function() ModRef:SetSharedVariable("PalNav.Editing", on) end) end
@@ -154,29 +161,52 @@ function M.exit(pc, cfg)
 end
 
 -- returns true when the layout changed this tick
+-- A drag ends only after the button has read "not pressed" for a few
+-- frames in a row: one missed poll must not drop the map mid-drag.
+local RELEASE_FRAMES = 3
+local centerWas = false
+
+-- returns true when the layout or view changed this tick
 function M.tick(pc, cfg, config)
     if not M.active or pc == nil then return false end
-    local moving, sizing = render.buttons()
+    local panning, sizing, moving, centering = render.buttons()
     local mx, my = mouse(pc)
     local vw, vh = viewport(pc)
     if not (mx and vw) then return false end
 
+    -- CENTER: a click (press, then release) puts you back in the middle
+    if centerWas and not centering and drag == nil then
+        centerWas = false
+        cfg.panX, cfg.panY = 0, 0
+        render.showCenter(false)
+        return true
+    end
+    centerWas = centering
+
+    local down = panning or sizing or moving
     if drag == nil then
-        if moving or sizing then
+        if down then
             local x, y = topLeft(cfg, vw, vh)
-            drag = { mode = sizing and "size" or "move", mx = mx, my = my,
-                     x = x, y = y, size = cfg.size, corner = cfg.corner }
+            drag = { mode = sizing and "size" or (moving and "move" or "pan"),
+                     mx = mx, my = my, x = x, y = y, size = cfg.size, corner = cfg.corner,
+                     panX = cfg.panX, panY = cfg.panY, up = 0 }
         end
         return false
     end
 
-    if not (moving or sizing) then
-        -- released: snap to the nearest corner and keep it
-        local x, y = topLeft(cfg, vw, vh)
-        setTopLeft(cfg, x, y, vw, vh)
+    if not down then
+        drag.up = drag.up + 1
+        if drag.up < RELEASE_FRAMES then return false end
+        local mode = drag.mode
         drag = nil
+        if mode == "move" then
+            -- released: snap to the nearest corner and keep it
+            local x, y = topLeft(cfg, vw, vh)
+            setTopLeft(cfg, x, y, vw, vh)
+        end
         return true
     end
+    drag.up = 0
 
     local dx, dy = mx - drag.mx, my - drag.my
     if drag.mode == "move" then
@@ -187,6 +217,13 @@ function M.tick(pc, cfg, config)
         local a = render.ANCHOR[cfg.corner]
         cfg.offsetX = a[1] == 0 and x or (vw - x - cfg.size)
         cfg.offsetY = a[2] == 0 and y or (vh - y - cfg.size)
+    elseif drag.mode == "pan" then
+        -- the map follows the cursor; you end up off-centre, which stays
+        local r = render.radius(cfg)
+        cfg.panX = drag.panX + dx / r
+        cfg.panY = drag.panY + dy / r
+        config.clamp()
+        render.showCenter(cfg.panX ~= 0 or cfg.panY ~= 0)
     else
         -- grow away from the anchored corner
         local a = render.ANCHOR[drag.corner]
