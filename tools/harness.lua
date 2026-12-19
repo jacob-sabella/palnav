@@ -259,15 +259,13 @@ function StaticConstructObject(c, outer)
     return newWidget(c.__name)
 end
 local loadingUp = false
-local loadingMgr = newObj("LoadingScreenManager_0")
-loadingMgr.GetLoadingScreenDisplayStatus = function() calls = calls + 1; return loadingUp end
-function FindFirstOf(name)
-    calls = calls + 1
-    if name == "LoadingScreenManager" then return loadingMgr end
-    return nil
-end
+local loadingWidget = newObj("WBP_LoadingScreen_C_0")
+loadingWidget.IsVisible = function() calls = calls + 1; return loadingUp end
+loadingWidget.GetClass = function() return { GetFName = function() return { ToString = function() return "WBP_LoadingScreen_C" end } end } end
+function FindFirstOf(name) calls = calls + 1; return nil end
 function FindAllOf(name)
     calls = calls + 1
+    if name == "PalLoadingScreenWidgetBase" then return { loadingWidget } end
     if name == "PlayerController" then return { pc } end
     if name == "PalCharacter" then return chars end
     if statics[name] then return statics[name] end
