@@ -39,6 +39,11 @@ in place at any resolution.
 
 ## Settings
 
+Press **F11** for the settings panel. It has map size, zoom, icon size,
+opacity, shape and rotation, plus one row per marker type with show, range,
+keep-on-rim and distance-label controls. Changes apply immediately and are
+saved when you close it.
+
 Every setting is in `<Palworld>/Mods/PalNav.settings.lua`, which is created on
 first run. That includes sizes, colours and update rates.
 

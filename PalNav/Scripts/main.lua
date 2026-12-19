@@ -15,6 +15,7 @@ local sources = require("sources")
 local render  = require("render")
 local edit    = require("edit")
 local options = require("options")
+local panel   = require("panel")
 
 local VERSION = "0.2.0"
 
@@ -86,7 +87,29 @@ local function currentPC()
     return pc
 end
 
+
+local function closePanel()
+    if not panel.open then return end
+    panel.hide()
+    edit.cursor(currentPC(), false)
+    config.save(); saveAt = nil
+end
+
+local function openPanel()
+    local pc = currentPC()
+    if pc == nil then return end
+    if edit.active then edit.exit(pc, cfg) end
+    local ok = panel.show(pc, function() return cfg end, {
+        close = closePanel,
+        edit = function() closePanel(); push("edit") end,
+    })
+    if ok then edit.cursor(pc, true) end
+end
+
 local ACTIONS = {
+    panel   = function()
+        if panel.open then closePanel() else openPanel() end
+    end,
     toggle  = function()
         cfg.enabled = not cfg.enabled
         changed("enabled")
@@ -104,6 +127,7 @@ local ACTIONS = {
     zoomIn  = function() zoom(1 / cfg.zoomStep) end,
     zoomOut = function() zoom(cfg.zoomStep) end,
     edit    = function()
+        closePanel()
         if edit.active then
             edit.exit(currentPC(), cfg)
             config.save(); saveAt = nil
@@ -115,6 +139,7 @@ local ACTIONS = {
     end,
     reload  = function()
         if edit.active then edit.exit(currentPC(), cfg) end
+        closePanel()
         config.load()
         cfg = config.values
         if config.upgraded then config.save(); config.upgraded = nil end
@@ -137,7 +162,8 @@ end
 
 local BINDS = {
     { "F6", "toggle" }, { "F7", "edit" }, { "F8", "rotate" }, { "F9", "shape" },
-    { "F10", "reload" }, { "PAGE_UP", "zoomIn" }, { "PAGE_DOWN", "zoomOut" },
+    { "F10", "reload" }, { "F11", "panel" },
+    { "PAGE_UP", "zoomIn" }, { "PAGE_DOWN", "zoomOut" },
 }
 
 for _, b in ipairs(BINDS) do
@@ -181,6 +207,23 @@ local function editStep()
     if w > 0 then zoom(1 / cfg.zoomStep) elseif w < 0 then zoom(cfg.zoomStep) end
 end
 
+-- settings panel: poll its buttons, apply what changed
+local function panelStep()
+    local ch = panel.tick()
+    if not ch then return end
+    config.clamp()
+    if ch.zoom then
+        local floor = render.minRange(cfg)
+        if floor and cfg.range < floor then cfg.range = floor end
+        options.sync(cfg, "range")
+    end
+    if ch.markers then sources.sweepNext = 0 end
+    for _, k in ipairs({ "size", "iconScale", "opacity", "shape", "rotate", "maxPalIcons" }) do
+        options.sync(cfg, k)
+    end
+    dirty()
+end
+
 local function tick()
     now = os.clock()
     drain()
@@ -189,11 +232,17 @@ local function tick()
     if not recovered then
         recovered = true
         render.removeLeftover()
+        panel.removeLeftover()
         edit.recover(currentPC())
     end
 
     sources.updatePlayer(now)
     local p = sources.player
+
+    if panel.open then
+        if not p.valid then closePanel()
+        elseif not perFrameEdit then panelStep() end
+    end
 
     if not cfg.enabled or not p.valid then
         if edit.active then edit.exit(currentPC(), cfg) end
@@ -237,7 +286,7 @@ local function tick()
     if not cfg.welcomed and cfg.toasts then
         cfg.welcomed = true
         dirty()
-        render.toast("PalNav  -  F7 move & resize  /  PgUp PgDn zoom  /  F6 hide", now, 7)
+        render.toast("PalNav  -  F11 settings  /  F7 move & resize  /  PgUp PgDn zoom", now, 7)
     end
 
     if saveAt and now >= saveAt and not edit.active then
@@ -279,6 +328,7 @@ end
 if LoopInGameThreadAfterFrames then
     local ok = pcall(LoopInGameThreadAfterFrames, 1, function()
         if edit.active then guard.try("edit frame", editStep) end
+        if panel.open then guard.try("panel frame", panelStep) end
     end)
     perFrameEdit = ok
     if ok then guard.log("edit mode: per-frame input") end

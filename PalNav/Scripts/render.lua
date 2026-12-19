@@ -873,7 +873,7 @@ function M.setEditing(on, cfg)
     show(S.hint, on)
     if on then
         text(S.hint, "drag to move  /  drag the grip to resize  /  scroll to zoom\n"
-            .. "F8 rotate  /  F9 shape  /  F7 done")
+            .. "F8 rotate  /  F9 shape  /  F11 settings  /  F7 done")
     end
     M.applyLayout(cfg, true)
 end

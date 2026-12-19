@@ -80,6 +80,13 @@ local function shareEditing(on)
     if ModRef then pcall(function() ModRef:SetSharedVariable("PalNav.Editing", on) end) end
 end
 
+-- the cursor for other mouse-driven screens (the settings panel); shares
+-- the same flag so a hot reload gives the mouse back
+function M.cursor(pc, on)
+    shareEditing(on)
+    if pc then cursor(pc, on) end
+end
+
 -- after a hot reload in edit mode, give the mouse back to the game
 function M.recover(pc)
     if not ModRef or pc == nil then return end

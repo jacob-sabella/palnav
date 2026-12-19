@@ -58,7 +58,7 @@ local function newWidget(kind)
     w.IsPressed = function(self) calls = calls + 1; return self.__pressed == true end
     w.SetVisibility = function(self, v) calls = calls + 1; self.__vis = v end
     w.AddToViewport = function(self, z) self.__z = z end
-    w.IsHovered = function() calls = calls + 1; return false end
+    w.IsHovered = function(self) calls = calls + 1; return self.__hovered == true end
     w.Font = { Size = 10 }
     return w
 end
@@ -343,10 +343,55 @@ pc.Pawn = pawn
 step(100)
 assert(render.state.built, "widget should come back after the pawn returns")
 
+-- settings panel (F11): open, click real buttons, close
+do
+    local panel = require("panel")
+    binds.F11(); step(2)
+    assert(panel.open, "F11 did not open the settings panel")
+    local P = panel.state
+    local function click(i)
+        local b = P.buttons[i].w
+        b.__pressed = true; step(1)
+        b.__pressed = false; b.__hovered = true; step(1)
+        b.__hovered = false
+    end
+    -- buttons: move, close, 5 steppers (x2), shape (x2), rotate = 15;
+    -- then five per marker type in markers.LIST order
+    local LIST = require("markers").LIST
+    local function markerBtn(id, which)
+        for k, c in ipairs(LIST) do
+            if c.id == id then return 15 + (k - 1) * 5 + which end
+        end
+    end
+    local cfgv = function() return require("config").values end
+    assert(cfgv().markers.custom.show == true)
+    click(markerBtn("custom", 1))
+    assert(cfgv().markers.custom.show == false, "show toggle did not turn custom markers off")
+    step(40)
+    assert(not sources.static.custom, "hidden custom markers still read")
+    assert(cfgv().markers.travel.range == 600)
+    click(markerBtn("travel", 3))
+    assert(cfgv().markers.travel.range == 800, "range + should step 600 -> 800, got " .. cfgv().markers.travel.range)
+    -- a press dragged off the button is not a click
+    local b = P.buttons[markerBtn("travel", 3)].w
+    b.__pressed = true; step(1); b.__pressed = false; step(1)
+    assert(cfgv().markers.travel.range == 800, "a release off the button must not click")
+    local before = cfgv().size
+    click(4)   -- map size +
+    assert(cfgv().size == before + 20, "map size + did not apply")
+    click(2)   -- close
+    assert(not panel.open, "Close did not close the panel")
+    local f = io.open(require("config").path); local txt = f:read("a"); f:close()
+    assert(txt:find("travel%s*= { show = true , range = 800"), "panel change not saved")
+    assert(txt:find("custom%s*= { show = false"), "custom hide not saved")
+    click = nil
+    io.stderr:write("panel: ", #P == 0 and "closed" or "?", "\n")
+end
+
 -- hot reload: a second copy of the mod must remove the first one's widget
 local oldWidget = render.state.widget
 assert(shared["PalNav.Widget"] == oldWidget, "widget not shared")
-for _, m in ipairs({ "main", "render", "sources", "config", "edit", "options", "map", "guard" }) do
+for _, m in ipairs({ "main", "render", "sources", "config", "edit", "options", "map", "guard", "panel", "markers" }) do
     package.loaded[m] = nil
 end
 local removed = false
