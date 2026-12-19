@@ -201,7 +201,8 @@ end
 -- the live tracked quest; the save data lags behind it
 local liveTracked = "Main_03"
 function ForEachUObject(fn)
-    for _, n in ipairs({ "Function /Script/Pal.PalQuestManager:GetTrackingQuestId",
+    for _, n in ipairs({ "Function /Script/Pal.PalQuestManager:GetLocalQuestTrackingLocationData",
+                         "Function /Script/Pal.PalQuestManager:GetTrackingQuestId",
                          "Function /Script/Pal.PalQuestManager:OnRep_Quest" }) do
         fn({ GetFullName = function() return n end })
     end

@@ -803,6 +803,7 @@ end
 -- scanning every loaded UFunction for "Track" + "Quest" (logged), then
 -- called on the quest manager. The save data is only written on save.
 local liveGetter = nil   -- function name, or false when none
+local getterFailLogged = false
 local function findLiveGetter()
     local found, getter = {}, false
     pcall(function()
@@ -818,7 +819,7 @@ local function findLiveGetter()
     guard.log("quest tracking functions: " .. (#found > 0 and table.concat(found, " | ") or "none"))
     for _, f in ipairs(found) do
         local n = f:match("[:%.]([%w_]+)$")
-        if n and n:find("^Get") and f:find("QuestManager") then getter = n; break end
+        if n and n:find("^Get") and n:find("QuestId$") and f:find("QuestManager") then getter = n; break end
     end
     return getter
 end
@@ -830,6 +831,10 @@ function M.readTrackedQuest()
         if liveGetter == nil then liveGetter = findLiveGetter() end
         if liveGetter then
             local ok, v = pcall(function() return qm[liveGetter](qm) end)
+            if not ok and not getterFailLogged then
+                getterFailLogged = true
+                guard.log("quest manager " .. liveGetter .. " failed: " .. tostring(v))
+            end
             v = ok and fname(v) or nil
             if v and v ~= "" and v ~= "None" then qid, from = v, "quest manager" end
         end
