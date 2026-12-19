@@ -8,7 +8,7 @@ Besides you and the way you're facing, it can show the following.
 
 - Your custom map markers and your guild's markers, at any distance
 - Tracked quests, death chests, supply drops and treasure maps
-- Other players
+- Other players, with their names. When players are bunched up the names shrink to two letters
 - Your pals, wild pals, alphas and rare pals
 - Bases, fast travel points, field bosses, dungeons, boss towers and enemy camps
 
@@ -44,6 +44,8 @@ If you also have Native Mod Options from the Workshop, the common settings show 
 On start-up PalNav checks your game key bindings and warns you if one of these keys is already taken.
 
 The map hides while full-screen menus are open (world map, settings, storage and so on). It stays up in the Esc menu.
+
+Other players also show up on the game's compass bar at the top of the screen, with their name and distance. You can turn names and the compass marks off in F11.
 
 ## Edit mode (F7)
 
