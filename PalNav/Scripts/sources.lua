@@ -393,6 +393,26 @@ function M.scanCharacters(now, cfg)
         end
     end
 
+    -- players too far away for the server to send their character: add
+    -- them from their player states (the live character wins when both)
+    local far = M.far
+    if far then
+        local n = #players
+        for i = 1, #far do
+            local f = far[i]
+            local dup = false
+            for j = 1, n do
+                local q = players[j]
+                local dx, dy = q.x - f.x, q.y - f.y
+                if (f.name and q.name == f.name) or dx * dx + dy * dy < 3000 * 3000 then
+                    dup = true
+                    break
+                end
+            end
+            if not dup then players[#players + 1] = f end
+        end
+    end
+
     M.pals, M.players = pals, players
 end
 
@@ -619,6 +639,56 @@ local function myUId()
     return ok and guidKey(g) or nil
 end
 
+-- -------------------------------------------------------------------
+-- far players: every other player from the replicated player states.
+-- The server only sends characters near you, but player states go to
+-- every client, and PalPlayerState.CachedPlayerLocation is what the world
+-- map uses. Plain numbers are copied out; no reference is kept.
+-- -------------------------------------------------------------------
+local stateNames = {}   -- player uid -> name
+local function rStateName(ps)
+    local n = ps:GetPlayerName()
+    if type(n) ~= "string" then n = n:ToString() end
+    return n
+end
+-- yaw in degrees from a rotation quaternion
+local function quatYaw(q)
+    local ok, x, y, z, w = pcall(function() return q.X, q.Y, q.Z, q.W end)
+    if not ok or type(w) ~= "number" then return 0 end
+    return math.deg(math.atan(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)))
+end
+local farLogged = false
+
+function M.readFarPlayers()
+    local out = {}
+    local list = guard.get(FindAllOf, "PalPlayerState")
+    if type(list) ~= "table" then return out end
+    local me = myUId()
+    for _, ps in ipairs(list) do
+        if guard.alive(ps) then
+            local id = guidKey(guard.get(function() return ps.PlayerUId end))
+            if id and id ~= me then
+                local x, y = vec(guard.get(function() return ps.CachedPlayerLocation end))
+                local dead = guard.get(function() return ps.CachedIsPlayerDead end) == true
+                if x and not dead then
+                    local name = stateNames[id]
+                    if not name then
+                        local n = guard.get(rStateName, ps)
+                        if type(n) == "string" and n ~= "" then name = n; stateNames[id] = n end
+                    end
+                    out[#out + 1] = { x = x, y = y, name = name, id = id,
+                        yaw = quatYaw(guard.get(function() return ps.CachedPlayerRotation end)) }
+                end
+            end
+        end
+    end
+    if not farLogged then
+        farLogged = true
+        guard.log(string.format("other players from player states: %d", #out))
+    end
+    return out
+end
+
 -- my guild: { group = guid key, guild = PalGroupGuildBase } (this call only)
 local function myGuild()
     local me = myUId()
@@ -731,6 +801,12 @@ function M.scanStatic(now, cfg)
         -- custom markers, guild markers and bases live elsewhere; read
         -- them every 2 s and keep the result in between
         local mk = cfg.markers
+        if mk.players.show and now >= (M.farNext or 0) then
+            M.farNext = now + 1.0
+            M.far = M.readFarPlayers()
+        elseif not mk.players.show then
+            M.far = nil
+        end
         if now >= M.extraNext then
             M.extraNext = now + 2.0
             M.extra = {}

@@ -130,6 +130,22 @@ local statics = {
     PalBuildObjectBaseCampPoint = { mkChar("Base_1", pawnPos.X + 1500, pawnPos.Y - 1500) },
 }
 
+-- player states: sent to every client, with each player's cached location
+local function mkState(name, uid, x, y)
+    return newObj("PalPlayerState_" .. name, {
+        PlayerUId = { A = uid, B = 0, C = 0, D = 1 },
+        CachedPlayerLocation = { X = x, Y = y, Z = 0 },
+        CachedPlayerRotation = { X = 0, Y = 0, Z = 0.7071, W = 0.7071 },
+        CachedIsPlayerDead = false,
+        GetPlayerName = function() calls = calls + 1; return name end,
+    })
+end
+statics.PalPlayerState = {
+    mkState("Me", 42, pawnPos.X, pawnPos.Y),                        -- me: skipped
+    mkState("Kestrel", 7, pawnPos.X + 20000, pawnPos.Y),            -- near: the character wins
+    mkState("Far Rider", 9, pawnPos.X + 500000, pawnPos.Y + 10000), -- 5 km: only here
+}
+
 -- location points (the world map's data). Enum values are made up; PalNav
 -- must read them from the enum, never assume them.
 local LTYPES = { "Undefined", "PointFastTravel", "PointBaseCamp", "CustomMarker",
@@ -313,11 +329,14 @@ local config = require("config")
 step(90, 0.033, true)  -- two slow-path scans (1.5 s apart) settle the pals
 assert(render.state.built, "widget was not built")
 assert(#sources.pals >= 3, "expected pals on the map, got " .. #sources.pals)
-assert(#sources.players == 2, "expected two other players, got " .. #sources.players)
+assert(#sources.players == 3, "expected three other players (one far), got " .. #sources.players)
 do
     local named = {}
     for _, q in ipairs(sources.players) do if q.name then named[q.name] = true end end
-    assert(named.Kestrel and named["Night Owl"], "player names should be read")
+    assert(named.Kestrel and named["Night Owl"] and named["Far Rider"], "player names should be read")
+    local k = 0
+    for _, q in ipairs(sources.players) do if q.name == "Kestrel" then k = k + 1 end end
+    assert(k == 1, "a nearby player should appear once, got " .. k)
 end
 local kinds = {}
 for _, q in ipairs(sources.pals) do kinds[q.kind] = (kinds[q.kind] or 0) + 1 end
@@ -346,8 +365,9 @@ do
         end
     end
     assert(iconSeen["00"] and iconSeen["01"], "custom markers should use their in-game icons")
-    assert(#shown == 1 and shown[1] == "9.0km",
-        "expected one rim label '9.0km', got: " .. table.concat(shown, ", "))
+    table.sort(shown)
+    assert(#shown == 2 and shown[1] == "9.0km" and shown[2] == "FR 5.0km",
+        "expected rim labels '9.0km' (custom) and 'FR 5.0km' (far player), got: " .. table.concat(shown, ", "))
     io.stderr:write("rim labels: ", table.concat(shown, ", "), "\n")
 end
 local built = constructed
@@ -409,7 +429,8 @@ do
         if e.on then comp[#comp + 1] = e.txt.txt end
     end
     io.stderr:write("compass: ", table.concat(comp, " | "):gsub("\n", " "), "\n")
-    assert(#comp == 2 and table.concat(comp):find("Ke", 1, true), "compass should list both players")
+    assert(#comp == 3 and table.concat(comp):find("Ke", 1, true) and table.concat(comp):find("FR", 1, true),
+        "compass should list all three players, far ones too")
     c.playerNames, c.compassPlayers = false, false; step(2)
     for _, l in ipairs(render.state.names) do assert(not l.on, "names off: labels should hide") end
     for _, e in ipairs(render.state.compass) do assert(not e.on, "compass off: marks should hide") end
