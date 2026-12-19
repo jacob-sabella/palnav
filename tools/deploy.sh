@@ -5,17 +5,26 @@
 #                            installs it at the next launch (Mod Management)
 #   tools/deploy.sh --live   also overwrite the already-installed copy, for a
 #                            UE4SS hot reload while the game is running
+#
+# The game identifies Workshop content by numeric folder name, so a local,
+# unpublished mod has to live in a 10-digit numeric folder, as Pocketpair's
+# own uploader does for local mods (Shift + Create New Mod). The ID is fixed
+# in tools/local_id so redeploys replace the same folder.
 set -e
 here=$(cd "$(dirname "$0")/.." && pwd)
 steam=${STEAM_DIR:-$HOME/.local/share/Steam}
 ws="$steam/steamapps/workshop/content/1623730"
 game="$steam/steamapps/common/Palworld"
+id=$(cat "$here/tools/local_id")
 
 [ -d "$game" ] || { echo "Palworld not found at $game (set STEAM_DIR)"; exit 1; }
-mkdir -p "$ws/PalNav"
-rm -rf "$ws/PalNav/Scripts" "$ws/PalNav/icons"
-cp -r "$here/PalNav/." "$ws/PalNav/"
-echo "staged: $ws/PalNav"
+case "$id" in [1-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) echo "bad local_id"; exit 1;; esac
+
+rm -rf "$ws/PalNav"   # the old, non-numeric staging folder
+rm -rf "$ws/$id"
+mkdir -p "$ws/$id"
+cp -r "$here/PalNav/." "$ws/$id/"
+echo "staged: $ws/$id"
 
 if [ "$1" = "--live" ]; then
     live="$game/Mods/NativeMods/UE4SS/Mods/PalNav"

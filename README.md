@@ -14,7 +14,9 @@ zoom from 30 m to 2 km.
    (Workshop item 3625223587). PalNav depends on it.
 2. Optional: subscribe to **Native Mod Options** to get a PalNav tab under
    Options > Mod Options.
-3. Run `tools/deploy.sh`. It stages the package in the Workshop content folder.
+3. Run `tools/deploy.sh`. It stages the package in the Workshop content folder,
+   in a 10-digit numeric folder (from `tools/local_id`), because the game only
+   accepts numeric, Workshop-style folder names.
 4. Launch Palworld, open **Options > Mod Management**, enable UE4SS and PalNav,
    then save and restart.
 

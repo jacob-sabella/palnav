@@ -18,8 +18,7 @@
       "Type": "Lua",
       "Targets": [
         "./Scripts",
-        "./icons",
-        "./enabled.txt"
+        "./icons"
       ]
     }
   ]
