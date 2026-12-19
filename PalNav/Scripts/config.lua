@@ -35,6 +35,7 @@ M.defaults = {
     northMarker      = true,
     scaleLabel       = true,
     viewCone         = true,
+    hideInMenus      = true,    -- hide behind full-screen menus (map, settings...)
     toasts           = true,    -- short confirmations when you change something
 
     iconScale        = 1.0,     -- every marker

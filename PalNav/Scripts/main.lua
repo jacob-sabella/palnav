@@ -16,6 +16,7 @@ local render  = require("render")
 local edit    = require("edit")
 local options = require("options")
 local panel   = require("panel")
+local uistate = require("uistate")
 
 local VERSION = "0.2.0"
 
@@ -170,6 +171,58 @@ local BINDS = {
     { "PAGE_UP", "zoomIn" }, { "PAGE_DOWN", "zoomOut" },
 }
 
+-- UE4SS key names -> the engine's FKey names, for the collision check
+local UE_KEY = { PAGE_UP = "PageUp", PAGE_DOWN = "PageDown", HOME = "Home", END = "End",
+                 INS = "Insert", DEL = "Delete" }
+
+-- Read the keys the game itself has mapped right now (Enhanced Input's
+-- live mappings plus legacy action and axis mappings) and report any
+-- PalNav key that is also one of them.
+local keysChecked = false
+local function checkKeys(pc)
+    keysChecked = true
+    local used = {}
+    local function add(mapping, actionField)
+        local d = mapping
+        pcall(function() d = mapping:get() end)
+        local ok, key = pcall(function() return d.Key.KeyName:ToString() end)
+        if ok and key and key ~= "None" then
+            local act = "?"
+            pcall(function()
+                local a = d[actionField]
+                if type(a) == "userdata" and a.GetFName then act = a:GetFName():ToString()
+                elseif a and a.ToString then act = a:ToString() end
+            end)
+            used[key] = used[key] or {}
+            used[key][#used[key] + 1] = act
+        end
+    end
+    local n = 0
+    pcall(function()
+        local pi = pc.PlayerInput
+        pcall(function() pi.EnhancedActionMappings:ForEach(function(_, m) n = n + 1; add(m, "Action") end) end)
+        pcall(function() pi.ActionMappings:ForEach(function(_, m) n = n + 1; add(m, "ActionName") end) end)
+        pcall(function() pi.AxisMappings:ForEach(function(_, m) n = n + 1; add(m, "AxisName") end) end)
+    end)
+    local keys = {}
+    for k in pairs(used) do keys[#keys + 1] = k end
+    table.sort(keys)
+    guard.log(string.format("game key mappings: %d (%s)", n, table.concat(keys, " ")))
+    local clashes = {}
+    for _, b in ipairs(BINDS) do
+        local ue = UE_KEY[b[1]] or b[1]
+        if used[ue] then
+            clashes[#clashes + 1] = string.format("%s (game: %s)", b[1], table.concat(used[ue], ", "))
+        end
+    end
+    if #clashes > 0 then
+        guard.log("KEY CLASH: " .. table.concat(clashes, "; "))
+        render.toast("PalNav key also used by the game: " .. clashes[1], now, 10)
+    elseif n > 0 then
+        guard.log("no key clashes with the game's current bindings")
+    end
+end
+
 for _, b in ipairs(BINDS) do
     local code = Key and Key[b[1]]
     local action = b[2]
@@ -245,6 +298,12 @@ local function tick()
     sources.updatePlayer(now)
     local p = sources.player
 
+    -- safety net: input is never kept once no PalNav screen is open
+    if edit.holding and not edit.active and not panel.open then
+        guard.log("input was still held with no PalNav screen open; giving it back")
+        edit.cursor(currentPC(), false)
+    end
+
     if panel.open then
         if not p.valid then closePanel()
         elseif not perFrameEdit then panelStep() end
@@ -285,6 +344,19 @@ local function tick()
 
     local floor = render.minRange(cfg)
     if floor and cfg.range < floor - 0.5 then cfg.range = floor end
+
+    if not keysChecked and now > 5 then
+        local pcK = currentPC()
+        if pcK then guard.try("key check", checkKeys, pcK) end
+    end
+
+    -- full-screen game menus (map, settings, inventory...) hide the map;
+    -- gameplay and the Esc menu show it
+    if cfg.hideInMenus and uistate.update(now, currentPC(), panel.open or edit.active) then
+        setShown(false)
+        if saveAt and now >= saveAt and not edit.active then config.save(); saveAt = nil end
+        return
+    end
 
     render.update(cfg, sources, now)
     setShown(true)

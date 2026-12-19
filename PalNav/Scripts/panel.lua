@@ -211,7 +211,7 @@ local function build(pc, cfgRef, actions)
     P.cfgRef = cfgRef
 
     -- layout: general block, then the marker table
-    local general = 8
+    local general = 9
     local H = 72 + general * ROW + 34 + #markers.LIST * ROW + 64
 
     -- the panel canvas, centred on screen
@@ -225,6 +225,19 @@ local function build(pc, cfgRef, actions)
         V2.X, V2.Y = W, H; cs:SetSize(V2)
     end)
     P.canvas = canvas
+
+    -- never larger than the screen: fit scale from the viewport in UI units
+    pcall(function()
+        local l = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
+        local v = l:GetViewportSize(world)
+        local k = l:GetViewportScale(world)
+        if v and k and k > 0 and v.X > 0 then
+            local vw, vh = v.X / k, v.Y / k
+            P.fit = math.min(0.95 * vh / H, 0.95 * vw / W)
+            guard.log(string.format("panel: viewport %dx%d UI units, panel %dx%d, fit %.2f",
+                math.floor(vw), math.floor(vh), W, H, P.fit))
+        end
+    end)
 
     -- frame: a pink edge under a dark fill
     local edge = new("Border")
@@ -278,6 +291,8 @@ local function build(pc, cfgRef, actions)
         function() return cfg().shape end, function(v) cfg().shape = v end, "layout")
     ry = row("Map turns with camera")
     toggle(X, ry, function() return cfg().rotate end, function(v) cfg().rotate = v end, "layout")
+    ry = row("Hide in game menus")
+    toggle(X, ry, function() return cfg().hideInMenus end, function(v) cfg().hideInMenus = v end, "layout")
 
     -- marker table
     y = y + 10
@@ -322,6 +337,7 @@ end
 local function refresh()
     -- the whole panel follows the text size setting
     local sc = P.cfgRef and P.cfgRef().textScale or 1
+    if P.fit then sc = math.min(sc, P.fit) end
     if P.scale ~= sc and P.canvas then
         V2.X, V2.Y = sc, sc
         pcall(function() P.canvas:SetRenderScale(V2) end)

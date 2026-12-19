@@ -77,7 +77,12 @@ pawn.K2_GetActorLocation = function() calls = calls + 1; return pawnPos end
 pawn.K2_GetActorRotation = function() calls = calls + 1; return { Yaw = 45 } end
 
 local yaw = 30
-local pc = newObj("PalPlayerController_1", { Pawn = pawn, PlayerState = { PlayerUId = { A = 42, B = 0, C = 0, D = 1 } } })
+local pc = newObj("PalPlayerController_1", { Pawn = pawn, PlayerState = { PlayerUId = { A = 42, B = 0, C = 0, D = 1 } },
+    PlayerInput = { EnhancedActionMappings = { ForEach = function(_, fn)
+        fn(1, { get = function() return { Key = { KeyName = { ToString = function() return "F11" end } },
+                                          Action = { ToString = function() return "IA_Fullscreen" end } } end })
+        fn(2, { get = function() return { Key = { KeyName = { ToString = function() return "W" end } } } end })
+    end } } })
 pc.IsLocalPlayerController = function() return true end
 pc.GetControlRotation = function() calls = calls + 1; return { Yaw = yaw } end
 pc.GetWorld = function() return world end
@@ -177,6 +182,21 @@ end
 
 -- libraries
 local wbl = newObj("Default__WidgetBlueprintLibrary")
+-- input modes, strict about argument counts like UE4SS calling UE5
+inputMode = "game"
+local function need(n, ...)
+    if select("#", ...) < n then error("UFunction called with too few parameters") end
+end
+wbl.SetInputMode_GameOnly = function(self, ...) need(2, ...); inputMode = "game" end
+wbl.SetInputMode_UIOnlyEx = function(self, ...) need(4, ...); inputMode = "ui" end
+wbl.SetInputMode_GameAndUIEx = function(self, ...) need(5, ...); inputMode = "gameandui" end
+
+-- the game's screen stacks: the gameplay HUD, and a menu layer
+local function screen(name)
+    return newObj(name .. "_0", { GetClass = function() return newObj(name) end })
+end
+local hudStack = newObj("HUDLayer", { DisplayedWidget = screen("WBP_IngameHUD_C") })
+local menuStack = newObj("MenuLayer", { DisplayedWidget = nil })
 wbl.Create = function(_, w, c, owner)
     local uw = newWidget("UserWidget")
     uw.WidgetTree = newObj("WidgetTree")
@@ -219,6 +239,7 @@ function FindAllOf(name)
     if name == "PalCharacter" then return chars end
     if statics[name] then return statics[name] end
     if name == "PalLocationPoint" then return points end
+    if name == "CommonActivatableWidgetContainerBase" then return { hudStack, menuStack } end
     if name == "PalLocationManager" then return { locMgr } end
     if name == "PalGuildInfo" then return guildInfos end
     if name == "PalBaseCampModel" then return baseModels end
@@ -398,7 +419,7 @@ do
     callLog.SetInputMode_UIOnlyEx, callLog.SetUserFocus = 0, 0
     binds.F11(); step(2)
     assert(panel.open, "F11 did not open the settings panel")
-    assert((callLog.SetInputMode_UIOnlyEx or 0) > 0, "panel must take UI-only input")
+    assert(inputMode == "ui", "panel must take UI-only input, is " .. inputMode)
     assert((callLog.SetUserFocus or 0) > 0, "panel must take keyboard focus")
     local P = panel.state
     local function click(i)
@@ -407,12 +428,12 @@ do
         b.__pressed = false; b.__hovered = true; step(1)
         b.__hovered = false
     end
-    -- buttons: move, close, 6 steppers (x2), shape (x2), rotate = 17;
+    -- buttons: move, close, 6 steppers (x2), shape (x2), rotate, menus = 18;
     -- then seven per marker type in markers.LIST order
     local LIST = require("markers").LIST
     local function markerBtn(id, which)
         for k, c in ipairs(LIST) do
-            if c.id == id then return 17 + (k - 1) * 7 + which end
+            if c.id == id then return 18 + (k - 1) * 7 + which end
         end
     end
     local cfgv = function() return require("config").values end
@@ -434,8 +455,11 @@ do
     local sz0 = cfgv().markers.custom.size
     click(markerBtn("custom", 7))
     assert(cfgv().markers.custom.size > sz0, "marker size + did not apply")
+    assert(inputMode == "ui", "panel open: input should be UI only, is " .. inputMode)
     click(2)   -- close
     assert(not panel.open, "Close did not close the panel")
+    assert(inputMode == "game", "closing the panel must give input back to the game, is " .. inputMode)
+    assert(not require("edit").holding, "input still marked as held after closing")
     local f = io.open(require("config").path); local txt = f:read("a"); f:close()
     assert(txt:find("travel%s*= { show = true , range = 800"), "panel change not saved")
     assert(txt:find("custom%s*= { show = false"), "custom hide not saved")
@@ -443,10 +467,34 @@ do
     io.stderr:write("panel: ", #P == 0 and "closed" or "?", "\n")
 end
 
+-- full-screen menus hide the map; gameplay and the Esc menu show it
+do
+    local w = render.state.widget
+    step(60)   -- the gameplay HUD is learned (up 1 s with no cursor)
+    assert(w.__vis ~= 1, "map should show during gameplay")
+    menuStack.DisplayedWidget = screen("WBP_WorldMap_C"); pc.bShowMouseCursor = true
+    step(10)
+    assert(w.__vis == 1, "map should hide while the world map is open")
+    menuStack.DisplayedWidget = screen("WBP_EscMenu_C")
+    step(10)
+    assert(w.__vis ~= 1, "map should show in the Esc menu")
+    menuStack.DisplayedWidget = screen("WBP_OptionSettings_C")
+    step(10)
+    assert(w.__vis == 1, "map should hide in the settings screen")
+    menuStack.DisplayedWidget = nil; pc.bShowMouseCursor = false
+    step(10)
+    assert(w.__vis ~= 1, "map should come back after menus close")
+end
+do
+    local clash = false
+    for _, l in ipairs(logLines) do if l:find("KEY CLASH: F11", 1, true) then clash = true end end
+    assert(clash, "a game binding on F11 should be reported")
+end
+
 -- hot reload: a second copy of the mod must remove the first one's widget
 local oldWidget = render.state.widget
 assert(shared["PalNav.Widget"] == oldWidget, "widget not shared")
-for _, m in ipairs({ "main", "render", "sources", "config", "edit", "options", "map", "guard", "panel", "markers" }) do
+for _, m in ipairs({ "main", "render", "sources", "config", "edit", "options", "map", "guard", "panel", "markers", "uistate" }) do
     package.loaded[m] = nil
 end
 local removed = false

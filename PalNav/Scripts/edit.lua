@@ -53,7 +53,10 @@ end
 -- are read below the game's input and keep working.
 local focusWidget = nil
 
+M.holding = false   -- PalNav has taken the game's input
+
 local function cursor(pc, on, flush)
+    M.holding = on
     pcall(function() pc.bShowMouseCursor = on end)
     local _, b = lib()
     if not b then return end
@@ -61,13 +64,25 @@ local function cursor(pc, on, flush)
         local w = focusWidget
         if w and not guard.alive(w) then w = nil end
         if w then pcall(function() w.bIsFocusable = true end) end
-        local ok = pcall(function() b:SetInputMode_UIOnlyEx(pc, w, 0, flush ~= false) end)
+        local ok, err = pcall(function() b:SetInputMode_UIOnlyEx(pc, w, 0, flush ~= false) end)
         if not ok then
-            pcall(function() b:SetInputMode_GameAndUIEx(pc, w, 0, false) end)
+            guard.log("SetInputMode_UIOnlyEx failed: " .. tostring(err))
+            pcall(function() b:SetInputMode_GameAndUIEx(pc, w, 0, false, true) end)
         end
         if w then pcall(function() w:SetUserFocus(pc) end) end
     else
-        pcall(function() b:SetInputMode_GameOnly(pc) end)
+        -- give everything back. UE5's SetInputMode_GameOnly takes a second
+        -- argument (flush input); called with one it fails, which once left
+        -- the game with no input at all. Each step is checked and logged.
+        local ok, err = pcall(function() b:SetInputMode_GameOnly(pc, true) end)
+        if not ok then
+            guard.log("SetInputMode_GameOnly failed: " .. tostring(err))
+            ok = pcall(function() b:SetInputMode_GameAndUIEx(pc, nil, 0, false, true) end)
+                or pcall(function() b:SetInputMode_GameAndUIEx(pc, nil, 0, false) end)
+            if not ok then guard.log("could not hand input back to the game") end
+        end
+        pcall(function() b:SetFocusToGameViewport() end)
+        pcall(function() pc:ResetIgnoreInputFlags() end)
     end
 end
 
