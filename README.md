@@ -7,7 +7,7 @@ A minimap for Palworld 1.x. It's a client-side UE4SS Lua mod, packaged for the g
 Besides you and the way you're facing, it can show the following.
 
 - Your custom map markers and your guild's markers, at any distance
-- Tracked quests, death chests, supply drops and treasure maps
+- The quest you're tracking, death chests, supply drops and treasure maps
 - Other players at any distance, with their names. When players are bunched up the names shrink to two letters
 - Your pals, wild pals, alphas and rare pals
 - Bases, fast travel points, field bosses, dungeons, boss towers and enemy camps
