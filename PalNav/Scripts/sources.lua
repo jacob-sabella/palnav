@@ -233,24 +233,46 @@ local function characterList(now)
     return list, #list
 end
 
-local function classify(a, name, playerPawn, now)
+-- Classification happens in two steps, because calling game functions on a
+-- character that is spawning or despawning can crash inside the game (a
+-- destroyed sub-object read by game code, which no pcall can catch).
+--
+--   1. cheap, for every character, no game logic runs: player and NPC by
+--      class (UE4SS reads the class chain itself) and alphas by name.
+--   2. game calls (IsFriend, IsRarePal), only for pals inside the map's
+--      range that have been seen in two scans in a row, and only once per
+--      actor. Until then the pal is "pending" and not drawn (a 0.25 s wait).
+local function baseKind(a, name)
+    if isA(a, PLAYER_CLASS) then return "player" end
+    if isA(a, NPC_CLASS) then return "npc" end
+    if name:find("_BOSS_", 1, true) then return "alpha" end
+    return "pal"
+end
+
+local scanId = 0
+
+-- returns the kind, or "pending" while a pal is not settled yet
+local function classify(a, name, playerPawn, now, inRange)
     local c = palCache[name]
-    if c and now - c.at < 3.0 then return c.kind end
-    local kind
-    if isA(a, PLAYER_CLASS) then
-        kind = "player"
-    elseif isA(a, NPC_CLASS) then
-        kind = "npc"
-    elseif name:find("_BOSS_", 1, true) then
-        kind = "alpha"
-    elseif playerPawn ~= nil and bool(guard.get(rFriend, a, playerPawn)) == true then
+    if c == nil then
+        c = { base = baseKind(a, name), kind = nil, streak = 0, scan = -1, at = now }
+        palCache[name] = c
+    end
+    if c.scan ~= scanId then
+        c.streak = (c.scan == scanId - 1) and (c.streak + 1) or 1
+        c.scan = scanId
+        c.at = now
+    end
+    if c.base ~= "pal" then return c.base end
+    if c.kind then return c.kind end
+    if not inRange or c.streak < 2 then return "pending" end
+    local kind = "wild"
+    if playerPawn ~= nil and bool(guard.get(rFriend, a, playerPawn)) == true then
         kind = "own"
     elseif bool(guard.get(rRare, a)) == true then
         kind = "rare"
-    else
-        kind = "wild"
     end
-    if c then c.kind, c.at = kind, now else palCache[name] = { kind = kind, at = now } end
+    c.kind = kind
     return kind
 end
 
@@ -269,6 +291,7 @@ function M.scanCharacters(now, cfg)
 
     local pals, players = {}, {}
     local count = 0
+    scanId = scanId + 1
     for i = 1, n do
         local a = list[i]
         if a ~= nil and guard.alive(a) then
@@ -278,13 +301,14 @@ function M.scanCharacters(now, cfg)
                 if x then
                     local dx, dy = x - px, y - py
                     local d2 = dx * dx + dy * dy
-                    local kind = classify(a, name, playerPawn, now)
+                    local kind = classify(a, name, playerPawn, now, d2 <= maxD2)
                     if kind == "player" then
                         if cfg.showPlayers then
                             players[#players + 1] = { x = x, y = y,
                                 yaw = guard.get(rActorYaw, a) or 0 }
                         end
-                    elseif kind ~= "npc" and (d2 <= maxD2 or (kind == "alpha" and d2 <= maxD2 * 16)) then
+                    elseif kind ~= "npc" and kind ~= "pending"
+                       and (d2 <= maxD2 or (kind == "alpha" and d2 <= maxD2 * 16)) then
                         local want = (kind == "wild" and cfg.showWildPals)
                             or (kind == "rare" and cfg.showWildPals)
                             or (kind == "own" and cfg.showOwnPals)

@@ -57,8 +57,26 @@ local SCHEMA_OPTIONS = {
 M.client = nil
 
 -- cfg: live settings table; onChange(key) is called after a change lands
+-- Is the Native Mod Options framework actually installed? Without it the
+-- client's hooks on the game's options widgets would run for nothing, and
+-- every hook is UE4SS code inside the game's own calls.
+local function frameworkPresent()
+    if ModRef then
+        local ok, dir = pcall(function() return ModRef:GetSharedVariable("NativeModOptions.V1.ConfigDirectory") end)
+        if ok and type(dir) == "string" and dir ~= "" then return true end
+    end
+    -- Scripts -> PalNav -> Mods: the framework is a sibling mod folder
+    local here = require("config").scriptDir
+    if here then
+        local f = io.open(here .. "../../NativeModOptions/Scripts/main.lua", "r")
+        if f then f:close(); return true end
+    end
+    return false
+end
+
 function M.init(cfg, onChange)
     if not Client then return end
+    if not frameworkPresent() then return end
     -- defaults mirror the current settings file, so the panel opens on
     -- what is actually in effect
     for _, o in ipairs(SCHEMA_OPTIONS) do

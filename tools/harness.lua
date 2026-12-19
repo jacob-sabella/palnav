@@ -216,7 +216,7 @@ local sources = require("sources")
 local config = require("config")
 
 -- warm up: build + scans
-step(30, 0.033, true)
+step(90, 0.033, true)  -- two slow-path scans (1.5 s apart) settle the pals
 assert(render.state.built, "widget was not built")
 assert(#sources.pals >= 3, "expected pals on the map, got " .. #sources.pals)
 assert(#sources.players == 1, "expected one other player, got " .. #sources.players)
