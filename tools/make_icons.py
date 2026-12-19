@@ -35,11 +35,36 @@ def write_png(path, w, h, pixels):
     Path(path).write_bytes(png)
 
 
+_JOB = None   # (size, shade, ss) for forked workers
+
+
+def _rows(span):
+    size, shade, ss = _JOB
+    return render_rows(size, shade, ss, *span)
+
+
 def render(size, shade):
-    """shade(x, y) -> (r, g, b, a) premultiplied-free, x/y in 0..1 (centre .5)"""
+    """shade(x, y) -> (r, g, b, a), x/y in 0..1 (centre .5). Rows are split
+    across every CPU core (fork: the shade functions need no pickling).
+    Large images use less supersampling: their pixels are already small."""
+    global _JOB
+    ss = SS if size <= 512 else (3 if size <= 1024 else 2)
+    if size < 128:
+        return render_rows(size, shade, ss, 0, size)
+    import multiprocessing as mp
+    _JOB = (size, shade, ss)
+    n = mp.cpu_count()
+    step = max(1, size // (n * 4))
+    spans = [(y, min(size, y + step)) for y in range(0, size, step)]
+    with mp.get_context("fork").Pool(n) as pool:
+        parts = pool.map(_rows, spans)
+    return [row for part in parts for row in part]
+
+
+def render_rows(size, shade, SS, y0, y1):
     rows = []
     n = SS * SS
-    for py in range(size):
+    for py in range(y0, y1):
         row = []
         for px in range(size):
             ar = ag = ab = aa = 0.0
@@ -296,24 +321,34 @@ def cone(x, y):
 def main():
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "icons")
     out.mkdir(parents=True, exist_ok=True)
+    # Every image comes in several resolutions, named name@SIZE.png. The
+    # mod picks, per image, the smallest one that is at least as large as
+    # it is drawn on screen in real pixels (map size x DPI scale), so
+    # nothing is ever stretched up, at any size, zoom or resolution.
+    GLYPH = (64, 128, 256)
+    BIG = (512, 1024, 2048)
     jobs = [
-        ("ring.png", 512, ring),
-        ("dot.png", 64, dot),
-        ("badge.png", 96, badge),
-        ("arrow.png", 128, arrow),
-        ("cone.png", 256, cone),
-        ("disc.png", 256, disc),
-        ("handle.png", 64, handle),
-        ("pin.png", 96, pin),
-        ("flag.png", 96, flag),
-        ("star.png", 96, star),
-        ("diamond.png", 96, diamond),
-        ("cross.png", 96, cross),
-        ("excl.png", 96, excl),
+        ("ring", BIG, ring),
+        ("disc", BIG, disc),
+        ("cone", (256, 512, 1024), cone),
+        ("arrow", GLYPH, arrow),
+        ("dot", GLYPH, dot),
+        ("badge", GLYPH, badge),
+        ("handle", GLYPH, handle),
+        ("pin", GLYPH, pin),
+        ("flag", GLYPH, flag),
+        ("star", GLYPH, star),
+        ("diamond", GLYPH, diamond),
+        ("cross", GLYPH, cross),
+        ("excl", GLYPH, excl),
     ]
-    for name, size, fn in jobs:
-        write_png(out / name, size, size, render(size, fn))
-        print("wrote", out / name)
+    for old in out.glob("*.png"):
+        old.unlink()
+    for name, sizes, fn in jobs:
+        for size in sizes:
+            path = out / f"{name}@{size}.png"
+            write_png(path, size, size, render(size, fn))
+            print("wrote", path)
     # the package thumbnail sits next to Info.json, one level up
     global SS
     SS = 2

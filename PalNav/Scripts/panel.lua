@@ -152,7 +152,7 @@ end
 -- -------------------------------------------------------------------
 -- build
 -- -------------------------------------------------------------------
-local W, ROW = 800, 30
+local W, ROW = 990, 30
 local FONT = 14     -- row labels and values
 local SMALL = 11    -- column headers, hints
 local changed = nil   -- set by click handlers: { layout = bool, markers = bool }
@@ -208,9 +208,10 @@ local function build(pc, cfgRef, actions)
     pcall(function() root:SetVisibility(VIS.selfHitTestInvisible) end)
 
     P.buttons, P.rows = {}, {}
+    P.cfgRef = cfgRef
 
     -- layout: general block, then the marker table
-    local general = 7
+    local general = 8
     local H = 72 + general * ROW + 34 + #markers.LIST * ROW + 64
 
     -- the panel canvas, centred on screen
@@ -256,9 +257,13 @@ local function build(pc, cfgRef, actions)
     stepper(X, ry, function() return cfg().range end,
         function(d) local c = cfg(); c.range = d > 0 and c.range * c.zoomStep or c.range / c.zoomStep end,
         function(v) return string.format("%dm", math.floor(v + 0.5)) end, "zoom")
-    ry = row("Icon size")
+    ry = row("Icon size (all)")
     stepper(X, ry, function() return cfg().iconScale end,
         function(d) cfg().iconScale = math.floor((cfg().iconScale + d * 0.1) * 10 + 0.5) / 10 end,
+        function(v) return string.format("%.1fx", v) end, "layout")
+    ry = row("Text size")
+    stepper(X, ry, function() return cfg().textScale end,
+        function(d) cfg().textScale = math.floor((cfg().textScale + d * 0.1) * 10 + 0.5) / 10 end,
         function(v) return string.format("%.1fx", v) end, "layout")
     ry = row("Opacity")
     stepper(X, ry, function() return cfg().opacity end,
@@ -276,12 +281,13 @@ local function build(pc, cfgRef, actions)
 
     -- marker table
     y = y + 10
-    local cx = { name = 52, show = 330, range = 420, pin = 610, lab = 700 }
+    local cx = { name = 52, show = 330, range = 420, pin = 610, lab = 700, size = 800 }
     label("MARKER", cx.name, y, 200, SMALL, DIM)
     label("SHOW", cx.show + 6, y, 80, SMALL, DIM)
     label("RANGE", cx.range + 52, y, 100, SMALL, DIM)
     label("ON RIM", cx.pin - 2, y, 80, SMALL, DIM)
     label("DISTANCE", cx.lab - 14, y, 90, SMALL, DIM)
+    label("SIZE", cx.size + 58, y, 80, SMALL, DIM)
     y = y + 24
     for _, c in ipairs(markers.LIST) do
         local id = c.id
@@ -296,6 +302,9 @@ local function build(pc, cfgRef, actions)
             function(d) m().range = stepRange(m().range, d) end, fmtRange, "markers")
         toggle(cx.pin, y, function() return m().pin end, function(v) m().pin = v end, "markers")
         toggle(cx.lab, y, function() return m().label end, function(v) m().label = v end, "markers")
+        stepper(cx.size, y, function() return m().size end,
+            function(d) m().size = math.floor((m().size + d * 0.1) * 10 + 0.5) / 10 end,
+            function(v) return string.format("%.1fx", v) end, "markers")
         y = y + ROW
     end
 
@@ -311,6 +320,13 @@ end
 
 -- refresh every value shown (cheap: each write is skipped if unchanged)
 local function refresh()
+    -- the whole panel follows the text size setting
+    local sc = P.cfgRef and P.cfgRef().textScale or 1
+    if P.scale ~= sc and P.canvas then
+        V2.X, V2.Y = sc, sc
+        pcall(function() P.canvas:SetRenderScale(V2) end)
+        P.scale = sc
+    end
     for _, r in ipairs(P.rows) do
         if r.kind == "stepper" then
             setText(r.val, r.fmt(r.get()))

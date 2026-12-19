@@ -38,9 +38,10 @@ M.defaults = {
     toasts           = true,    -- short confirmations when you change something
 
     iconScale        = 1.0,     -- every marker
-    playerIconSize   = 22,
-    poiIconSize      = 15,
-    palDotSize       = 6,
+    textScale        = 1.0,     -- every label: N, scale, distances, hints
+    playerIconSize   = 30,
+    poiIconSize      = 22,
+    palDotSize       = 9,
 
     -- most pals drawn at once (nearest first; alphas always make the cut)
     maxPalIcons      = 30,
@@ -214,6 +215,7 @@ function M.clamp()
     lim("backdropOpacity", 0, 1)
     lim("borderSize", 0, 20)
     lim("iconScale", 0.25, 5)
+    lim("textScale", 0.5, 3)
     lim("playerIconSize", 4, 200)
     lim("poiIconSize", 4, 200)
     lim("palDotSize", 2, 100)

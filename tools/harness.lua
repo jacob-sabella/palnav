@@ -329,10 +329,18 @@ local perTick = calls / N
 -- standing still: everything cached should go quiet (pals still drift)
 for _, c in ipairs(chars) do c.__moving = false end
 calls = 0
+for k in pairs(callLog) do callLog[k] = nil end
 local S0 = 0
 clock = clock + 1
 for _ = 1, 100 do clock = clock + 0.033; loopFn() end
 local stillPerTick = calls / 100
+assert(stillPerTick < 15, string.format("standing still should be quiet, got %.1f calls/tick (rebuild loop?)", stillPerTick))
+if os.getenv("PALNAV_DEBUG_CALLS") then
+    local top = {}
+    for k, v in pairs(callLog) do top[#top + 1] = { k, v } end
+    table.sort(top, function(a, b) return a[2] > b[2] end)
+    for i = 1, math.min(12, #top) do io.stderr:write(string.format("STILL %-30s %d\n", top[i][1], top[i][2])) end
+end
 
 -- keys
 binds.PAGE_UP(); binds.PAGE_UP(); binds.F8(); binds.F9()
@@ -399,12 +407,12 @@ do
         b.__pressed = false; b.__hovered = true; step(1)
         b.__hovered = false
     end
-    -- buttons: move, close, 5 steppers (x2), shape (x2), rotate = 15;
-    -- then five per marker type in markers.LIST order
+    -- buttons: move, close, 6 steppers (x2), shape (x2), rotate = 17;
+    -- then seven per marker type in markers.LIST order
     local LIST = require("markers").LIST
     local function markerBtn(id, which)
         for k, c in ipairs(LIST) do
-            if c.id == id then return 15 + (k - 1) * 5 + which end
+            if c.id == id then return 17 + (k - 1) * 7 + which end
         end
     end
     local cfgv = function() return require("config").values end
@@ -423,6 +431,9 @@ do
     local before = cfgv().size
     click(4)   -- map size +
     assert(cfgv().size == before + 20, "map size + did not apply")
+    local sz0 = cfgv().markers.custom.size
+    click(markerBtn("custom", 7))
+    assert(cfgv().markers.custom.size > sz0, "marker size + did not apply")
     click(2)   -- close
     assert(not panel.open, "Close did not close the panel")
     local f = io.open(require("config").path); local txt = f:read("a"); f:close()

@@ -29,6 +29,8 @@ echo "staged: $ws/$id"
 if [ "$1" = "--live" ]; then
     live="$game/Mods/NativeMods/UE4SS/Mods/PalNav"
     if [ -d "$live" ]; then
+        # replace, so art and scripts removed here do not linger there
+        rm -rf "$live/icons"
         cp -r "$here/PalNav/Scripts" "$here/PalNav/icons" "$live/"
         echo "live copy updated: $live"
     else

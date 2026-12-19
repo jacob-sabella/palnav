@@ -201,8 +201,11 @@ local function rGlobalPin(t) t.bGlobalForceMipLevelsToBeResident = true end
 local function rTrilinear(t) t.Filter = 2 end
 local function rSizeX(t) return t:Blueprint_GetSizeX() end
 
+local function rForceResident(t) t:SetForceMipLevelsToBeResident(3600.0, 0) end
+
 local function pinTexture(t)
     pcall(rPinMips, t)
+    pcall(rForceResident, t)
     pcall(rGlobalPin, t)
     pcall(rTrilinear, t)
 end
@@ -278,8 +281,58 @@ local function poolSize(cfg)
 end
 local LABELS = 12   -- distance labels for pinned markers
 
+-- font size scaled by the text size setting (fonts are set at build)
+local function fs(cfg, base) return math.max(6, math.floor(base * cfg.textScale + 0.5)) end
+
+-- -------------------------------------------------------------------
+-- resolution: every PNG ships at several sizes (name@SIZE.png); each is
+-- loaded at the smallest size that covers it on screen in real pixels
+-- (UI units x the viewport's DPI scale), so nothing is stretched up
+-- -------------------------------------------------------------------
+local VARIANTS = {
+    ring = { 512, 1024, 2048 }, disc = { 512, 1024, 2048 }, cone = { 256, 512, 1024 },
+}
+local GLYPH = { 64, 128, 256 }
+local FILES = { "ring", "disc", "cone", "arrow", "dot", "badge", "handle",
+                "pin", "flag", "star", "diamond", "cross", "excl" }
+
+local function pickSize(name, px)
+    local v = VARIANTS[name] or GLYPH
+    for _, s in ipairs(v) do if s >= px then return s end end
+    return v[#v]
+end
+
+-- real pixels each image covers at the current settings
+local function needPx(cfg, name, dpi)
+    if name == "ring" or name == "disc" then return cfg.size * dpi end
+    if name == "cone" then return cfg.size * 0.55 * dpi end
+    if name == "handle" then return 24 * dpi end
+    -- markers: the largest a glyph can be drawn (size multiplier, badge)
+    local base = math.max(cfg.poiIconSize, cfg.playerIconSize, cfg.palDotSize)
+    local mult = 1
+    for _, m in pairs(cfg.markers) do if m.size > mult then mult = m.size end end
+    return base * cfg.iconScale * mult * 1.3 * dpi
+end
+
+local function texKey(cfg, dpi)
+    local parts = {}
+    for i, n in ipairs(FILES) do parts[i] = pickSize(n, needPx(cfg, n, dpi)) end
+    return table.concat(parts, ",")
+end
+
+local wll
+local function rViewScale(l, w) return l:GetViewportScale(w) end
+local function viewportScale(world)
+    if not guard.alive(wll) then wll = guard.get(StaticFindObject, "/Script/UMG.Default__WidgetLayoutLibrary") end
+    local v = wll and world and guard.get(rViewScale, wll, world)
+    if type(v) == "number" and v > 0.1 and v < 20 then return v end
+    return nil
+end
+
 function M.needsRebuild(cfg)
     return not S.built or S.shape ~= cfg.shape or S.poolN ~= poolSize(cfg)
+        or S.textScale ~= cfg.textScale
+        or S.texKey ~= texKey(cfg, S.dpi or 1)
         or not guard.alive(S.widget)
 end
 
@@ -340,10 +393,13 @@ function M.build(pc, cfg, dir)
     S.terrainTex = gameTexture(map.texture)
     if S.terrainTex then pinTexture(S.terrainTex) end
     S.tpm, S.sizeTries = nil, 0
-    for _, f in ipairs({ "ring", "dot", "badge", "arrow", "cone", "disc", "handle",
-                         "pin", "flag", "star", "diamond", "cross", "excl" }) do
-        S.tex[f] = fileTexture(f .. ".png", dir, world)
+    S.dpi = S.dpiNext or viewportScale(world) or 1.0
+    S.texKey = texKey(cfg, S.dpi)
+    for _, f in ipairs(FILES) do
+        local px = pickSize(f, needPx(cfg, f, S.dpi))
+        S.tex[f] = fileTexture(string.format("%s@%d.png", f, px), dir, world)
     end
+    guard.log(string.format("DPI scale %.2f; art %s", S.dpi, S.texKey))
     if not S.terrainTex then guard.log("world map texture not found; markers only") end
     -- if the shipped PNGs could not be imported, fall back to game art
     -- rather than drawing untextured (white) squares
@@ -419,9 +475,10 @@ function M.build(pc, cfg, dir)
         end
     end
     S.poolN = n
+    S.textScale = cfg.textScale
     S.labels = {}
     for i = 1, LABELS do
-        local l = newText(frameW, 20, 10)
+        local l = newText(frameW, 20, fs(cfg, 13))
         if l then
             show(l, false)
             pcall(rAlign, l.s, 0.5, 0.5)
@@ -443,10 +500,10 @@ function M.build(pc, cfg, dir)
     end
 
     -- labels
-    S.north = newText(frameW, 70, 10)
+    S.north = newText(frameW, 70, fs(cfg, 15))
     text(S.north, "N")
     pcall(rAlign, S.north and S.north.s, 0.5, 0.5)
-    S.scale = newText(frameW, 70, 8)
+    S.scale = newText(frameW, 70, fs(cfg, 12))
     pcall(rAlign, S.scale and S.scale.s, 0.5, 1.0)
 
     -- edit handles
@@ -457,9 +514,9 @@ function M.build(pc, cfg, dir)
     S.gripBtn = newButton(frameW, 96)
 
     -- outside the frame
-    S.toast = newText(root, 5, 12)
+    S.toast = newText(root, 5, fs(cfg, 16))
     show(S.toast, false)
-    S.hint = newText(root, 5, 11)
+    S.hint = newText(root, 5, fs(cfg, 10))
     show(S.hint, false)
 
     -- below the game's HUD (z 0), so quest trackers and prompts always
@@ -594,16 +651,17 @@ function M.applyLayout(cfg, force)
     local tx = ox
     local ty = below and (oy + sz + 6) or (oy - sz - 6)
     pos(S.toast, tx, ty)
-    pos(S.hint, tx, below and (ty + 20) or (ty - 20))
+    pos(S.hint, tx, below and (ty + 22) or (ty - 22))
     color({ 1.0, 0.85, 0.95 }, 1.0); pcall(rTextColor, S.toast and S.toast.w)
-    color({ 0.6, 0.95, 1.0 }, 1.0); pcall(rTextColor, S.hint and S.hint.w)
+    color({ 0.78, 0.76, 0.92 }, 0.6); pcall(rTextColor, S.hint and S.hint.w)
 end
 
 -- closest zoom (metres to edge) before the map texture is magnified more
 -- than 1.6x; nil until the texture size is known
 function M.minRange(cfg)
     if not S.tpm then return nil end
-    return radius(cfg) / (1.6 * S.tpm)
+    -- real pixels per metre at most 1.4x the texture's texels per metre
+    return radius(cfg) * (S.dpi or 1) / (1.4 * S.tpm)
 end
 
 -- -------------------------------------------------------------------
@@ -653,7 +711,8 @@ local function label(cx, cy, half, sz, units, col)
     local dx, dy = cx - half, cy - half
     local d = math.sqrt(dx * dx + dy * dy)
     if d > 0 then dx, dy = dx / d, dy / d end
-    pos(l, math.floor(cx - dx * sz * 1.25 + 0.5), math.floor(cy - dy * sz * 1.25 + 0.5))
+    local off = sz * 0.9 + 14
+    pos(l, math.floor(cx - dx * off + 0.5), math.floor(cy - dy * off + 0.5))
     text(l, fmtDist(units))
     if l.col ~= col then color(col, 1.0); pcall(rTextColor, l.w); l.col = col end
     if not l.on then show(l, true); l.on = true end
@@ -684,6 +743,20 @@ end
 
 function M.update(cfg, src, now)
     if not S.built then return end
+    -- the DPI scale changes with the window size; a change rebuilds the
+    -- widget at the matching art resolution (see needsRebuild)
+    if now >= (S.dpiAt or 0) then
+        S.dpiAt = now + 2.0
+        local _, pcNow = src.pawn(now)
+        local w = pcNow and guard.get(function() return pcNow:GetWorld() end)
+        local v = w and viewportScale(w)
+        -- unknown stays as it was: a failed read must never pick new art
+        if v and math.abs(v - (S.dpi or 1)) > 0.01 then S.dpiNext = v; S.dpi = v end
+        if not S.pinnedAt or now - S.pinnedAt > 1800 then
+            S.pinnedAt = now
+            if S.terrainTex then pcall(rForceResident, S.terrainTex) end
+        end
+    end
     M.applyLayout(cfg)
 
     local p = src.player
@@ -881,8 +954,7 @@ function M.setEditing(on, cfg)
     show(S.grip, on)
     show(S.hint, on)
     if on then
-        text(S.hint, "drag to move  /  drag the grip to resize  /  PgUp PgDn zoom\n"
-            .. "F8 rotate  /  F9 shape  /  F11 settings  /  F7 done")
+        text(S.hint, "drag · grip resizes · PgUp/PgDn zoom · F11 settings · F7 done")
     end
     M.applyLayout(cfg, true)
 end
