@@ -617,21 +617,21 @@ do
     c.range = 25
     c.liveCamera = false; step(2); c.liveCamera = true
     pixelAlpha[7] = 0
-    step(10, 0.033, true)
+    step(40, 0.033, true)
     local last = camActors[#camActors]
     assert(last.__valid and last.CaptureComponent2D.CaptureSource == 2,
         "flat drawing transparent should fall back to lit")
     -- both transparent: the camera turns itself off, the floor comes back
     pixelAlpha[2] = 0
     c.liveCamera = false; step(2); c.liveCamera = true
-    step(10, 0.033, true)
+    step(40, 0.033, true)
     assert(not camActors[#camActors].__valid, "both looks transparent: camera should be gone")
     local r0 = c.range
     binds.PAGE_UP(); step(2)
     -- switching off and on retries
     pixelAlpha[7], pixelAlpha[2] = 255, 255
     c.liveCamera = false; step(2); c.liveCamera = true
-    step(10, 0.033, true)
+    step(40, 0.033, true)
     assert(camActors[#camActors].__valid, "toggling the camera should retry after a failure")
     -- switched off: actor destroyed, zoom floor back
     c.liveCamera = false; c.range = 25

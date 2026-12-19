@@ -243,10 +243,11 @@ function M.update(now, cfg, p)
         if ok then
             C.x, C.y, C.width, C.at = p.x, p.y, width, now
             C.captures = (C.captures or 0) + 1
+            -- the engine renders a capture with the next frame, so the
+            -- transparency check waits a moment before reading pixels
             C.checked = C.checked or {}
-            if not C.checked[look] then
-                C.checked[look] = true
-                if not checkAlpha(look) then return nil end
+            if not C.checked[look] and not C.pending then
+                C.pending = { look = look, at = now + 0.4 }
             end
         else
             guard.log("terrain camera: capture failed, turning it off: " .. tostring(err))
@@ -254,6 +255,12 @@ function M.update(now, cfg, p)
             M.destroy()
             return nil
         end
+    end
+    if C.pending and now >= C.pending.at then
+        local look2 = C.pending.look
+        C.pending = nil
+        C.checked[look2] = true
+        if not checkAlpha(look2) then return nil end
     end
     if not C.x then return nil end
     return C.x, C.y, C.width, C.rt
