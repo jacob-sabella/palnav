@@ -142,11 +142,18 @@ local function mkState(name, uid, x, y)
         GetPlayerName = function() calls = calls + 1; return name end,
     })
 end
-statics.PalPlayerState = {
+local connected = {
     mkState("Me", 42, pawnPos.X, pawnPos.Y),                        -- me: skipped
     mkState("Kestrel", 7, pawnPos.X + 30000, pawnPos.Y),            -- near, cached 100 m behind: one copy
     mkState("Far Rider", 9, pawnPos.X + 500000, pawnPos.Y + 10000), -- 5 km: only here
 }
+-- every PalPlayerState object, including a stale copy of Kestrel from an
+-- earlier connection (wrong place): only GameState.PlayerArray is current
+statics.PalPlayerState = { connected[1], connected[2], connected[3],
+    mkState("Kestrel", 7, pawnPos.X - 400000, pawnPos.Y) }
+world.GameState = { PlayerArray = { ForEach = function(_, fn)
+    for i, ps in ipairs(connected) do fn(i, { get = function() return ps end }) end
+end } }
 
 -- location points (the world map's data). Enum values are made up; PalNav
 -- must read them from the enum, never assume them.

@@ -160,6 +160,7 @@ end
 local palCache = {}   -- actor name -> { kind, at }
 local playerNames = {} -- actor name -> display name, or { retry = time }
 local playerIds = {}   -- actor name -> player uid key (matches the player state)
+local lastPlayerSig = nil
 
 local function rPlayerUid(a)
     local g = a.PlayerState.PlayerUId
@@ -432,6 +433,20 @@ function M.scanCharacters(now, cfg)
         end
     end
 
+    -- one line whenever the set of players changes: who, and from where
+    local sig = {}
+    for i = 1, #players do
+        local q = players[i]
+        sig[i] = string.format("%s [%s, %s]", q.name or "?", q.id and q.id:sub(1, 8) or "no id",
+            q.state and "state" or "live")
+    end
+    table.sort(sig)
+    local key = table.concat(sig, "; ")
+    if key ~= lastPlayerSig then
+        lastPlayerSig = key
+        guard.log("players on map: " .. (key ~= "" and key or "none"))
+    end
+
     M.pals, M.players = pals, players
 end
 
@@ -678,15 +693,38 @@ local function quatYaw(q)
 end
 local farLogged = false
 
+-- the connected players: GameState.PlayerArray (only current states; old
+-- copies of a player who reconnected can linger as objects for a while,
+-- so FindAllOf is only the fallback)
+local function playerStates()
+    local out = {}
+    local ok = pcall(function()
+        local gs = pc:GetWorld().GameState
+        gs.PlayerArray:ForEach(function(_, e)
+            local ps = val(e)
+            if ps ~= nil then out[#out + 1] = ps end
+        end)
+    end)
+    if ok and #out > 0 then return out, "game state" end
+    local list = guard.get(FindAllOf, "PalPlayerState")
+    return type(list) == "table" and list or {}, "all objects"
+end
+local farFrom = nil
+
 function M.readFarPlayers()
     local out = {}
-    local list = guard.get(FindAllOf, "PalPlayerState")
-    if type(list) ~= "table" then return out end
+    local list, from = playerStates()
+    if from ~= farFrom then
+        farFrom = from
+        guard.log("other players read from " .. from)
+    end
     local me = myUId()
+    local seen = {}
     for _, ps in ipairs(list) do
         if guard.alive(ps) then
             local id = guidKey(guard.get(function() return ps.PlayerUId end))
-            if id and id ~= me then
+            if id and id ~= me and not seen[id] then
+                seen[id] = true
                 local x, y = vec(guard.get(function() return ps.CachedPlayerLocation end))
                 local dead = guard.get(function() return ps.CachedIsPlayerDead end) == true
                 if x and not dead then
@@ -695,7 +733,7 @@ function M.readFarPlayers()
                         local n = guard.get(rStateName, ps)
                         if type(n) == "string" and n ~= "" then name = n; stateNames[id] = n end
                     end
-                    out[#out + 1] = { x = x, y = y, name = name, id = id,
+                    out[#out + 1] = { x = x, y = y, name = name, id = id, state = true,
                         yaw = quatYaw(guard.get(function() return ps.CachedPlayerRotation end)) }
                 end
             end
