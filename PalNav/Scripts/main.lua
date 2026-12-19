@@ -309,6 +309,8 @@ local function tick()
         edit.cursor(currentPC(), false)
     end
 
+    edit.afterRelease(currentPC())
+
     if panel.open then
         if not p.valid then closePanel()
         elseif not perFrameEdit then panelStep() end

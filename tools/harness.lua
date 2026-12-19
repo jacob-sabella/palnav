@@ -503,6 +503,9 @@ assert(not require("edit").active, "edit mode did not end")
 assert(config.values.panY == keptY and keptY > 0.1, "pan should be kept after edit mode")
 assert(render.state.widget.__vis == 3, "after editing the widget must ignore the mouse again")
 assert(render.state.widget.__z == -10, "after editing the widget must go back under the HUD")
+step(3)
+assert(pc.bShowMouseCursor == false, "the cursor should be hidden after edit mode")
+assert((callLog.SetMouseLocation or 0) > 0, "the cursor should be nudged so the game redraws it")
 
 -- teleport: caches cleared, scans paused, then refilled
 pawnPos.X = pawnPos.X + 200000

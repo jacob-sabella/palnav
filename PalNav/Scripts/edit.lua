@@ -13,6 +13,7 @@ local render = require("render")
 local M = { active = false }
 
 local drag = nil  -- the drag in progress: { mode, mx, my, x, y, size, ... }
+local nudgeIn = 0  -- frames until the post-release cursor nudge
 function M.dragging() return drag ~= nil end
 
 local wll, wbl
@@ -86,6 +87,30 @@ local function cursor(pc, on, flush)
         end
         pcall(function() b:SetFocusToGameViewport() end)
         pcall(function() pc:ResetIgnoreInputFlags() end)
+        pcall(function() pc:SetShowMouseCursor(false) end)
+        -- The engine only redraws the cursor on the next mouse event, so
+        -- the arrow could stay on screen after closing. A one-pixel nudge
+        -- a couple of frames later (once the input mode has applied) makes
+        -- the game look again and hide it.
+        nudgeIn = 2
+    end
+end
+
+-- called every tick from main; does nothing unless a hand-back just happened
+function M.afterRelease(pc)
+    if nudgeIn <= 0 or pc == nil then return end
+    nudgeIn = nudgeIn - 1
+    if nudgeIn > 0 then return end
+    pcall(function() pc.bShowMouseCursor = false end)
+    -- centre of the screen in pixels: where a captured mouse sits anyway
+    local okv, vs = pcall(function()
+        local l = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
+        return l:GetViewportSize(pc)
+    end)
+    if okv and vs and vs.X and vs.X > 0 then
+        local cx, cy = math.floor(vs.X / 2), math.floor(vs.Y / 2)
+        pcall(function() pc:SetMouseLocation(cx + 1, cy) end)
+        pcall(function() pc:SetMouseLocation(cx, cy) end)
     end
 end
 
