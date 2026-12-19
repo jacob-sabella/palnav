@@ -198,10 +198,19 @@ local function param(v) return { get = function() return v end } end
 local function tarray(items)
     return { ForEach = function(_, fn) for i, v in ipairs(items) do fn(param(i), param(v)) end end }
 end
-pc.PlayerState.QuestManager = { LocalLocationMap = { ForEach = function(_, fn)
+-- the live tracked quest; the save data lags behind it
+local liveTracked = "Main_03"
+function ForEachUObject(fn)
+    for _, n in ipairs({ "Function /Script/Pal.PalQuestManager:GetTrackingQuestId",
+                         "Function /Script/Pal.PalQuestManager:OnRep_Quest" }) do
+        fn({ GetFullName = function() return n end })
+    end
+end
+pc.PlayerState.QuestManager = newObj("PalQuestManager_0", { GetTrackingQuestId = function() calls = calls + 1; return liveTracked end,
+    LocalLocationMap = { ForEach = function(_, fn)
     fn(param("Side_01"), param({ LocationIdArray = tarray({ { A = 0x52, B = 1, C = 2, D = 3 } }) }))
     fn(param("Main_03"), param({ LocationIdArray = tarray({ { A = 0x51, B = 1, C = 2, D = 3 } }) }))
-end } }
+end } })
 local function guid(a) return { A = a, B = 0, C = 0, D = 1 } end
 local locMgr = newObj("PalLocationManager_0")
 locMgr.CustomMarkers = tarray({
@@ -679,7 +688,7 @@ end
 -- tracking another quest moves the marker to that quest's point
 do
     local before = sources.static.quest and sources.static.quest[1]
-    currentSave.SaveData.TrackingQuestId = "Side_01"
+    liveTracked = "Side_01"   -- the save still says Main_03
     step(100)
     local q = sources.static.quest
     assert(q and #q == 1 and before and q[1].x ~= before.x,

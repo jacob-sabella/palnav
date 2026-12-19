@@ -799,10 +799,42 @@ local function trackingOf(sg)
     return nil
 end
 
+-- Live source: a game function returning the tracked quest. Found once by
+-- scanning every loaded UFunction for "Track" + "Quest" (logged), then
+-- called on the quest manager. The save data is only written on save.
+local liveGetter = nil   -- function name, or false when none
+local function findLiveGetter()
+    local found, getter = {}, false
+    pcall(function()
+        ForEachUObject(function(obj)
+            local ok, full = pcall(function() return obj:GetFullName() end)
+            if ok and type(full) == "string" and full:find("^Function ")
+               and full:find("Track") and full:find("Quest") then
+                found[#found + 1] = full:gsub("^Function ", "")
+            end
+        end)
+    end)
+    table.sort(found)
+    guard.log("quest tracking functions: " .. (#found > 0 and table.concat(found, " | ") or "none"))
+    for _, f in ipairs(found) do
+        local n = f:match("[:%.]([%w_]+)$")
+        if n and n:find("^Get") and f:find("QuestManager") then getter = n; break end
+    end
+    return getter
+end
+
 function M.readTrackedQuest()
     local qm = guard.get(function() return pc.PlayerState.QuestManager end)
     local qid, from
-    local mgrs = guard.get(FindAllOf, "PalSaveGameManager")
+    if qm and guard.alive(qm) then
+        if liveGetter == nil then liveGetter = findLiveGetter() end
+        if liveGetter then
+            local ok, v = pcall(function() return qm[liveGetter](qm) end)
+            v = ok and fname(v) or nil
+            if v and v ~= "" and v ~= "None" then qid, from = v, "quest manager" end
+        end
+    end
+    local mgrs = not qid and guard.get(FindAllOf, "PalSaveGameManager")
     if type(mgrs) == "table" then
         for _, m in ipairs(mgrs) do
             if guard.alive(m) then
