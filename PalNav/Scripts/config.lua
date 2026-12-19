@@ -45,6 +45,12 @@ M.defaults = {
     cameraHz         = 8,       -- most captures per second
     cameraLook       = "flat",  -- flat: surface colours, no lighting; lit: as in game
 
+    playerNames      = true,    -- names next to other players on the map
+    compassPlayers   = true,    -- other players on the game's compass bar
+    compassScale     = 2.68,    -- compass UI units per degree (measured, 1080p)
+    compassY         = 80,      -- icon row, UI units from the top of the screen
+    compassSpan      = 105,     -- degrees each side the compass line covers
+
     hideInMenus      = true,    -- hide behind full-screen menus (map, settings...)
     toasts           = true,    -- short confirmations when you change something
 
@@ -227,6 +233,9 @@ function M.clamp()
     lim("borderSize", 0, 20)
     lim("iconScale", 0.25, 5)
     lim("textScale", 0.5, 3)
+    lim("compassScale", 0.5, 10)
+    lim("compassY", 0, 400)
+    lim("compassSpan", 20, 180)
     lim("panX", -0.85, 0.85)
     lim("panY", -0.85, 0.85)
     lim("playerIconSize", 4, 200)

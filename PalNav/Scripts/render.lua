@@ -281,6 +281,8 @@ local function poolSize(cfg)
 end
 local LABELS = 12   -- distance labels for pinned markers
 local TIP_LINES = 8 -- groups listed in the hover tooltip (then "+N more")
+local NAMES = 8      -- player name labels on the map
+local COMPASS = 8    -- player marks on the compass bar
 
 -- font size scaled by the text size setting (fonts are set at build)
 local function fs(cfg, base) return math.max(6, math.floor(base * cfg.textScale + 0.5)) end
@@ -506,6 +508,29 @@ function M.build(pc, cfg, dir)
             show(l, false)
             pcall(rAlign, l.s, 0.5, 0.5)
             S.labels[i] = l
+        end
+    end
+
+    S.names = {}
+    for i = 1, NAMES do
+        local l = newText(frameW, 21, fs(cfg, 12))
+        if l then
+            show(l, false)
+            pcall(rAlign, l.s, 0.5, 0)
+            pcall(rJustify, l.w, 1)
+            S.names[i] = l
+        end
+    end
+    S.compass = {}
+    for i = 1, COMPASS do
+        local d = add(root, new("Image"), 30)
+        local t = newText(root, 31, fs(cfg, 11))
+        if d and t then
+            for _, e in ipairs({ d, t }) do pcall(rAnchors, e.s, 0.5, 0) end
+            pcall(rAlign, t.s, 0.5, 0)
+            pcall(rJustify, t.w, 1)
+            show(d, false); show(t, false)
+            S.compass[i] = { dot = d, txt = t }
         end
     end
 
@@ -756,7 +781,7 @@ local function fmtDist(units)
 end
 
 -- distance text just inside a pinned marker, toward the map centre
-local function label(cx, cy, half, sz, units, col)
+local function label(cx, cy, half, sz, units, col, prefix)
     labelsUsed = labelsUsed + 1
     local l = S.labels and S.labels[labelsUsed]
     if not l then return end
@@ -765,7 +790,7 @@ local function label(cx, cy, half, sz, units, col)
     if d > 0 then dx, dy = dx / d, dy / d end
     local off = sz * 0.9 + 14
     pos(l, math.floor(cx - dx * off + 0.5), math.floor(cy - dy * off + 0.5))
-    text(l, fmtDist(units))
+    text(l, prefix and (prefix .. " " .. fmtDist(units)) or fmtDist(units))
     if l.col ~= col then color(col, 1.0); pcall(rTextColor, l.w); l.col = col end
     if not l.on then show(l, true); l.on = true end
 end
@@ -780,6 +805,132 @@ local function hit(cx, cy, sz, id, name, d2)
     local h = hits[hitN]
     if not h then h = {}; hits[hitN] = h end
     h.x, h.y, h.r, h.id, h.name, h.d = cx, cy, sz / 2, id, name, math.sqrt(d2)
+end
+
+-- -------------------------------------------------------------------
+-- player names
+-- -------------------------------------------------------------------
+local CHAR = utf8 and utf8.charpattern or "[%z\1-\127\194-\244][\128-\191]*"
+local function chars(s, n)
+    local out, k = {}, 0
+    for ch in s:gmatch(CHAR) do
+        k = k + 1
+        if k > n then break end
+        out[k] = ch
+    end
+    return table.concat(out), k > n
+end
+local shortCache, fullCache = {}, {}
+-- "Vertigo" -> "Ve", "Mommy Milky" -> "MM"
+function M.shortName(n)
+    local c = shortCache[n]
+    if c then return c end
+    local words = {}
+    for w in n:gmatch("[^%s_%-%.]+") do words[#words + 1] = w end
+    if #words >= 2 then
+        c = chars(words[1], 1):upper() .. chars(words[2], 1):upper()
+    else
+        c = chars(n, 2)
+    end
+    shortCache[n] = c
+    return c
+end
+-- at most 16 characters
+function M.fullName(n)
+    local c = fullCache[n]
+    if c then return c end
+    local head, cut = chars(n, 15)
+    if cut and select(2, chars(n, 16)) then c = head .. "\u{2026}" else c = n end
+    fullCache[n] = c
+    return c
+end
+
+-- names under the players drawn inside the map; two players close
+-- together on the map get two letters each instead of full names
+local onMap = {}
+local function nameLabels(cfg, n, sz, col)
+    local pool = S.names or {}
+    local near = 64 * cfg.textScale
+    for i = 1, #pool do
+        local l = pool[i]
+        local e = i <= n and onMap[i]
+        if e then
+            local crowded = false
+            for j = 1, n do
+                if j ~= i then
+                    local o = onMap[j]
+                    local dx, dy = o.x - e.x, o.y - e.y
+                    if dx * dx + dy * dy < near * near then crowded = true; break end
+                end
+            end
+            text(l, crowded and M.shortName(e.name) or M.fullName(e.name))
+            pos(l, math.floor(e.x + 0.5), math.floor(e.y + sz * 0.55 + 2))
+            if l.col ~= col then color(col, 1.0); pcall(rTextColor, l.w); l.col = col end
+            if not l.on then show(l, true); l.on = true end
+        elseif l.on then
+            show(l, false); l.on = false
+        end
+    end
+end
+
+-- -------------------------------------------------------------------
+-- compass: other players on the game's compass bar, drawn by PalNav on
+-- top of it. The bar is centred on the screen, cfg.compassScale UI units
+-- per degree of turn, following the camera.
+-- -------------------------------------------------------------------
+local compassList = {}
+local DIM = 0.45
+local function compass(cfg, src, p)
+    local pool = S.compass
+    if not pool then return end
+    local n = 0
+    local pm = cfg.markers.players
+    if cfg.compassPlayers and pm.show then
+        local span, k = cfg.compassSpan, cfg.compassScale
+        for i = 1, #src.players do
+            local q = src.players[i]
+            local wx, wy = q.x - p.x, q.y - p.y
+            local d2 = wx * wx + wy * wy
+            if (pm.range <= 0 or d2 <= (pm.range * 100) ^ 2) and n < #pool then
+                -- bearing clockwise from +X (north on the map), relative
+                -- to where the camera looks
+                local rel = math.deg(math.atan(wy, wx)) - p.yaw
+                rel = (rel + 180) % 360 - 180
+                local edge = math.abs(rel) > span
+                if edge then rel = rel > 0 and span or -span end
+                n = n + 1
+                local e = compassList[n]
+                if not e then e = {}; compassList[n] = e end
+                e.x, e.edge, e.name, e.d = rel * k, edge, q.name, math.sqrt(d2)
+            end
+        end
+    end
+    local near = 56 * cfg.textScale
+    local isz = math.floor(22 * cfg.iconScale + 0.5)
+    local look = S.cat and S.cat.players
+    for i = 1, #pool do
+        local c = pool[i]
+        local e = i <= n and compassList[i]
+        if e then
+            local crowded = false
+            for j = 1, n do
+                if j ~= i and math.abs(compassList[j].x - e.x) < near then crowded = true; break end
+            end
+            local nm = e.name and (crowded and M.shortName(e.name) or M.fullName(e.name)) or nil
+            local x = math.floor(e.x + 0.5)
+            local a = e.edge and DIM or 1.0
+            if look then brush(c.dot, look.tex) end
+            rect(c.dot, x - isz / 2, cfg.compassY - isz / 2, isz, isz)
+            tint(c.dot, pm.color, a)
+            text(c.txt, nm and (nm .. "\n" .. fmtDist(e.d)) or fmtDist(e.d))
+            pos(c.txt, x, cfg.compassY + isz / 2 + 2)
+            if c.txt.col ~= pm.color then color(pm.color, 1.0); pcall(rTextColor, c.txt.w); c.txt.col = pm.color end
+            opacity(c.txt, a)
+            if not c.on then show(c.dot, true); show(c.txt, true); c.on = true end
+        elseif c.on then
+            show(c.dot, false); show(c.txt, false); c.on = false
+        end
+    end
 end
 
 -- where the player sits relative to the map centre (UI units): the pan
@@ -799,13 +950,18 @@ local function marker(m, look, x, y, ang, half, r, round, scale, rot, px, py, sz
     if inside then
         put(look.tex, half + dx, half + dy, sz, ang, m.color, alpha or 1.0, look.badge, m.color)
         if S.editing and id then hit(half + dx, half + dy, sz, id, name, d2) end
+        return half + dx, half + dy, true
     elseif m.pin then
         local ext = round and math.sqrt(dx * dx + dy * dy) or math.max(math.abs(dx), math.abs(dy))
         local f = lim / ext
         local cx, cy = half + dx * f, half + dy * f
         put(look.tex, cx, cy, sz * 0.85, ang, m.color, 0.75, look.badge, m.color)
-        if m.label then label(cx, cy, half, sz, math.sqrt(d2), m.color) end
+        if m.label then
+            label(cx, cy, half, sz, math.sqrt(d2), m.color,
+                id == "players" and name and M.shortName(name) or nil)
+        end
         if S.editing and id then hit(cx, cy, sz * 0.85, id, name, d2) end
+        return cx, cy, false
     end
 end
 
@@ -927,12 +1083,23 @@ function M.update(cfg, src, now)
     if pm.show then
         local mem = cfg.playerIconSize * is * 0.85 * pm.size
         local look = S.cat.players
+        local nn = 0
         for i = 1, #src.players do
             local q = src.players[i]
-            marker(pm, look, q.x, q.y, q.yaw + rot, half, r, round, scale, rot, px, py, mem,
-                nil, "players", nil)
+            local cx, cy, inside = marker(pm, look, q.x, q.y, q.yaw + rot, half, r, round, scale,
+                rot, px, py, mem, nil, "players", q.name)
+            if inside and q.name and cfg.playerNames then
+                nn = nn + 1
+                local e = onMap[nn]
+                if not e then e = {}; onMap[nn] = e end
+                e.x, e.y, e.name = cx, cy, q.name
+            end
         end
+        nameLabels(cfg, nn, mem, pm.color)
+    else
+        nameLabels(cfg, 0)
     end
+    compass(cfg, src, p)
 
     for _, c in ipairs(markers.LIST) do
         if c.src ~= "chars" then

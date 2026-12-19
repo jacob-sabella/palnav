@@ -88,8 +88,14 @@ pc.GetControlRotation = function() calls = calls + 1; return { Yaw = yaw } end
 pc.GetWorld = function() return world end
 pc.WasInputKeyJustPressed = function(_, k) calls = calls + 1; return false end
 
+local PLAYER_NAMES = { BP_Player_Male_C_4 = "Kestrel", BP_Player_Female_C_5 = "Night Owl" }
 local function mkChar(name, x, y, cls)
     local c = newObj(name, { __classes = cls or {} })
+    if PLAYER_NAMES[name] then
+        local n = PLAYER_NAMES[name]
+        c.PlayerState = { GetPlayerName = function() calls = calls + 1
+            return { ToString = function() return n end } end }
+    end
     c.__pos = { X = x, Y = y, Z = 0 }
     c.K2_GetActorLocation = function(self) calls = calls + 1; return self.__pos end
     c.K2_GetActorRotation = function() calls = calls + 1; return { Yaw = 90 } end
@@ -105,6 +111,7 @@ local chars = {
     mkChar("BP_Kitsunebi_C_2", pawnPos.X - 4000, pawnPos.Y + 1000),
     mkChar("BP_Anubis_BOSS_C_3", pawnPos.X + 9000, pawnPos.Y - 9000),
     mkChar("BP_Player_Male_C_4", pawnPos.X + 20000, pawnPos.Y, { PalPlayerCharacter = true }),
+    mkChar("BP_Player_Female_C_5", pawnPos.X + 20300, pawnPos.Y + 200, { PalPlayerCharacter = true }),
     mkChar("BP_Merchant_C_5", pawnPos.X + 1000, pawnPos.Y, { PalNPC = true }),
     pawn,
 }
@@ -338,7 +345,12 @@ local config = require("config")
 step(90, 0.033, true)  -- two slow-path scans (1.5 s apart) settle the pals
 assert(render.state.built, "widget was not built")
 assert(#sources.pals >= 3, "expected pals on the map, got " .. #sources.pals)
-assert(#sources.players == 1, "expected one other player, got " .. #sources.players)
+assert(#sources.players == 2, "expected two other players, got " .. #sources.players)
+do
+    local named = {}
+    for _, q in ipairs(sources.players) do if q.name then named[q.name] = true end end
+    assert(named.Kestrel and named["Night Owl"], "player names should be read")
+end
 local kinds = {}
 for _, q in ipairs(sources.pals) do kinds[q.kind] = (kinds[q.kind] or 0) + 1 end
 assert(kinds.alpha == 1, "alpha pal not classified")
@@ -410,6 +422,33 @@ assert(require("edit").active, "edit mode did not start")
 assert(render.state.widget.__vis == 4, "edit mode: widget must let children take the mouse, vis=" .. tostring(render.state.widget.__vis))
 assert(render.state.widget.__z == 100, "edit mode: widget must sit above the HUD")
 assert(render.state.moveBtn.w.__vis == 0, "edit mode: move button must be hit-testable")
+-- player names: two players close together get two letters each; the
+-- compass shows them with names and distances
+do
+    local c = config.values
+    local r0 = c.range
+    c.range = 400; step(3)
+    local shown = {}
+    for _, l in ipairs(render.state.names) do
+        if l.on then shown[#shown + 1] = l.txt end
+    end
+    table.sort(shown)
+    io.stderr:write("names: ", table.concat(shown, ", "), "\n")
+    assert(#shown == 2 and shown[1] == "Ke" and shown[2] == "NO",
+        "crowded players should get short names, got " .. table.concat(shown, ","))
+    local comp = {}
+    for _, e in ipairs(render.state.compass) do
+        if e.on then comp[#comp + 1] = e.txt.txt end
+    end
+    io.stderr:write("compass: ", table.concat(comp, " | "):gsub("\n", " "), "\n")
+    assert(#comp == 2 and table.concat(comp):find("Ke", 1, true), "compass should list both players")
+    c.playerNames, c.compassPlayers = false, false; step(2)
+    for _, l in ipairs(render.state.names) do assert(not l.on, "names off: labels should hide") end
+    for _, e in ipairs(render.state.compass) do assert(not e.on, "compass off: marks should hide") end
+    c.playerNames, c.compassPlayers = true, true
+    c.range = r0; step(2)
+end
+
 -- hover: point at a drawn icon, the tooltip lists it
 do
     step(3)
@@ -523,12 +562,12 @@ do
         b.__hovered = false
     end
     -- buttons: move, close, 6 steppers (x2), shape (x2), rotate, menus = 18,
-    -- camera toggle 19, look 20-21, detail 22-24;
+    -- names 19, compass 20, camera toggle 21, look 22-23, detail 24-26;
     -- then seven per marker type in markers.LIST order
     local LIST = require("markers").LIST
     local function markerBtn(id, which)
         for k, c in ipairs(LIST) do
-            if c.id == id then return 24 + (k - 1) * 7 + which end
+            if c.id == id then return 26 + (k - 1) * 7 + which end
         end
     end
     local cfgv = function() return require("config").values end
