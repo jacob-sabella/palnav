@@ -56,6 +56,8 @@ local function newWidget(kind)
         return setmetatable({}, Slot)
     end
     w.IsPressed = function(self) calls = calls + 1; return self.__pressed == true end
+    w.SetVisibility = function(self, v) calls = calls + 1; self.__vis = v end
+    w.AddToViewport = function(self, z) self.__z = z end
     w.IsHovered = function() calls = calls + 1; return false end
     w.Font = { Size = 10 }
     return w
@@ -167,8 +169,9 @@ LoadAsset = function() end
 local binds = {}
 Key = setmetatable({}, { __index = function(_, k) return k end })
 function RegisterKeyBind(k, fn) binds[k] = fn end
-local loopFn, loopMs
+local loopFn, loopMs, frameFn
 function LoopAsync(ms, fn) loopFn, loopMs = fn, ms end
+function LoopInGameThreadAfterFrames(n, fn) frameFn = fn end
 function ExecuteInGameThread(fn) fn() end
 function RegisterLoadMapPreHook(fn) _G.__loadMapPre = fn end
 
@@ -208,6 +211,7 @@ local function step(n, dt, move)
             end
         end
         loopFn()
+        if frameFn then frameFn() end
     end
 end
 
@@ -254,6 +258,9 @@ assert(render.state.shape == "round", "round rebuild failed")
 -- edit mode: drag the map from the top right to the bottom left
 binds.F7(); step(2)
 assert(require("edit").active, "edit mode did not start")
+assert(render.state.widget.__vis == 4, "edit mode: widget must let children take the mouse, vis=" .. tostring(render.state.widget.__vis))
+assert(render.state.widget.__z == 100, "edit mode: widget must sit above the HUD")
+assert(render.state.moveBtn.w.__vis == 0, "edit mode: move button must be hit-testable")
 render.state.moveBtn.w.__pressed = true
 mouse.X, mouse.Y = 1700, 150; step(1)
 mouse.X, mouse.Y = 300, 900; step(3)
@@ -267,6 +274,8 @@ mouse.X, mouse.Y = 560, 840; step(2)
 render.state.gripBtn.w.__pressed = false; step(1)
 binds.F7(); step(2)
 assert(not require("edit").active, "edit mode did not end")
+assert(render.state.widget.__vis == 3, "after editing the widget must ignore the mouse again")
+assert(render.state.widget.__z == -10, "after editing the widget must go back under the HUD")
 
 -- teleport: caches cleared, scans paused, then refilled
 pawnPos.X = pawnPos.X + 200000

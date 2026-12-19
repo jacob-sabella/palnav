@@ -160,6 +160,23 @@ end
 
 local recovered = false
 
+-- Edit mode: mouse drag, grip resize and scroll zoom. Runs every frame when
+-- UE4SS offers LoopInGameThreadAfterFrames (smooth dragging, no missed wheel
+-- clicks, which only register for a single frame), otherwise from tick().
+local perFrameEdit = false
+
+local function editStep()
+    if not render.state.built then return end
+    local pc = currentPC()
+    if edit.tick(pc, cfg, config) then
+        for _, k in ipairs(layoutKeys) do options.sync(cfg, k) end
+        render.applyLayout(cfg)
+        dirty()
+    end
+    local w = edit.wheel(pc)
+    if w > 0 then zoom(1 / cfg.zoomStep) elseif w < 0 then zoom(cfg.zoomStep) end
+end
+
 local function tick()
     now = os.clock()
     drain()
@@ -195,15 +212,7 @@ local function tick()
         if wasEditing then render.setEditing(true, cfg) end
     end
 
-    if edit.active then
-        local pc = currentPC()
-        if edit.tick(pc, cfg, config) then
-            for _, k in ipairs(layoutKeys) do options.sync(cfg, k) end
-            dirty()
-        end
-        local w = edit.wheel(pc)
-        if w > 0 then zoom(1 / cfg.zoomStep) elseif w < 0 then zoom(cfg.zoomStep) end
-    end
+    if edit.active and not perFrameEdit then editStep() end
 
     if now >= nextPal then
         nextPal = now + cfg.palInterval
@@ -261,8 +270,16 @@ if RegisterHook then
 end
 
 -- -------------------------------------------------------------------
--- the loop
+-- the loops
 -- -------------------------------------------------------------------
+if LoopInGameThreadAfterFrames then
+    local ok = pcall(LoopInGameThreadAfterFrames, 1, function()
+        if edit.active then guard.try("edit frame", editStep) end
+    end)
+    perFrameEdit = ok
+    if ok then guard.log("edit mode: per-frame input") end
+end
+
 local ms = math.floor(cfg.moveInterval * 1000 + 0.5)
 
 if LoopInGameThreadWithDelay then

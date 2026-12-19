@@ -55,6 +55,8 @@ local STRIP_R    = 1.03    -- strip corners reach this far (x map radius); band 
 local S = { built = false }
 M.state = S
 
+local Z_NORMAL, Z_EDIT = -10, 100   -- under the HUD; above it while editing
+
 -- -------------------------------------------------------------------
 -- reflection helpers (hoisted; pass args instead of closing over them)
 -- -------------------------------------------------------------------
@@ -428,7 +430,7 @@ function M.build(pc, cfg, dir)
 
     -- below the game's HUD (z 0), so quest trackers and prompts always
     -- draw over the map rather than under it
-    guard.get(function() widget:AddToViewport(-10) end)
+    guard.get(function() widget:AddToViewport(Z_NORMAL) end)
     S.wvis = nil
     S.built = true
     S.layoutKey = nil
@@ -811,6 +813,16 @@ end
 function M.setEditing(on, cfg)
     S.editing = on
     S.layoutKey = nil
+    -- While editing, sit above the HUD so no HUD layer can take the clicks,
+    -- and let children (the move button and grip) be hit-tested. Applied
+    -- here directly: the caller's shown/hidden state does not change.
+    if S.widget and guard.alive(S.widget) then
+        guard.get(function() S.widget:RemoveFromParent() end)
+        guard.get(function() S.widget:AddToViewport(on and Z_EDIT or Z_NORMAL) end)
+        local v = on and VIS.selfHitTestInvisible or VIS.hitTestInvisible
+        pcall(rVis, S.widget, v)
+        S.wvis = v
+    end
     vis(S.moveBtn, on and VIS.visible or VIS.collapsed)
     vis(S.gripBtn, on and VIS.visible or VIS.collapsed)
     show(S.grip, on)
@@ -819,7 +831,6 @@ function M.setEditing(on, cfg)
         text(S.hint, "drag to move  /  drag the grip to resize  /  scroll to zoom\n"
             .. "F8 rotate  /  F9 shape  /  F7 done")
     end
-    S.wvis = nil
     M.applyLayout(cfg, true)
 end
 
