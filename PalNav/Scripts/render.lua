@@ -1,0 +1,770 @@
+-- render.lua: the minimap widget.
+--
+--   UserWidget (in viewport)
+--   └ root CanvasPanel
+--     ├ frame CanvasPanel            anchored to a screen corner, clipped
+--     │ ├ backdrop                   disc (round) or Border (square)
+--     │ ├ terrain                    one Image (square), or one Image per
+--     │ │                            clipped strip (round, see below)
+--     │ ├ view cone
+--     │ ├ marker pool                badge + glyph per slot, allocated once
+--     │ ├ player arrow               always centred
+--     │ ├ bezel                      ring image (round) or 4 bars (square)
+--     │ ├ N / scale labels
+--     │ └ edit handles               move button, resize grip (edit mode)
+--     ├ toast                        short feedback text under the map
+--     └ hint                         edit-mode instructions
+--
+-- ROUND MASK. UMG clips to rectangles only. The terrain is cut into ~25
+-- horizontal strips, each a clipped CanvasPanel as wide as the circle at
+-- that height, each holding its own copy of the terrain quad. Strip heights
+-- are chosen so every strip corner lands inside the bezel band (radius
+-- 1.0 .. 1.055 of the map) and no gap opens inside the circle, so the bezel
+-- hides the stair-step completely. Same idea as PalMiniMap 2.x (MIT).
+--
+-- PERFORMANCE. Each widget property is cached and only written when it
+-- changes; markers are culled by arithmetic before any widget is touched;
+-- nothing is allocated per frame on the hot path; no asset is ever loaded
+-- outside build().
+
+local guard = require("guard")
+local map   = require("map")
+
+local M = {}
+
+local VIS = { visible = 0, collapsed = 1, hidden = 2, hitTestInvisible = 3, selfHitTestInvisible = 4 }
+local CLIP = 1
+
+local UI = "/Game/Pal/Texture/UI/InGame/"
+local function ui(n) return UI .. n .. "." .. n end
+
+M.GAME_TEX = {
+    member  = ui("T_icon_map_member"),
+    travel  = ui("T_icon_compass_Teleport"),
+    dungeon = ui("T_icon_compass_dungeon"),
+    tower   = ui("T_icon_compass_tower"),
+    base    = ui("T_icon_compass_camp"),
+    camp    = ui("T_icon_compass_EnemyCamp"),
+    alpha   = ui("T_icon_compass_boss"),
+}
+
+local RING_INNER = 0.905   -- ring.png inner edge, fraction of its half-size
+local DISC_EDGE  = 0.93    -- disc.png edge, fraction of its half-size
+local STRIP_R    = 1.04    -- strip corners reach this far (x map radius)
+
+local S = { built = false }
+M.state = S
+
+-- -------------------------------------------------------------------
+-- reflection helpers (hoisted; pass args instead of closing over them)
+-- -------------------------------------------------------------------
+local V2 = { X = 0.0, Y = 0.0 }
+local LC = { R = 1.0, G = 1.0, B = 1.0, A = 1.0 }
+
+local function rPos(s, x, y) V2.X, V2.Y = x, y; s:SetPosition(V2) end
+local function rSize(s, w, h) V2.X, V2.Y = w, h; s:SetSize(V2) end
+local function rPivot(w, x, y) V2.X, V2.Y = x, y; w:SetRenderTransformPivot(V2) end
+local function rAngle(w, a) w:SetRenderTransformAngle(a) end
+local function rVis(w, v) w:SetVisibility(v) end
+local function rBrush(w, t) w:SetBrushFromTexture(t, false) end
+local function rTint(w) w:SetColorAndOpacity(LC) end
+local function rBrushColor(w) w:SetBrushColor(LC) end
+local function rZ(s, z) s:SetZOrder(z) end
+local function rOpacity(w, a) w:SetRenderOpacity(a) end
+local function rText(w, t) w:SetText(FText(t)) end
+local function rAddChild(c, w) return c:AddChildToCanvas(w) end
+local function rAutoSize(s, on) s:SetAutoSize(on) end
+local function rAlign(s, x, y) V2.X, V2.Y = x, y; s:SetAlignment(V2) end
+local function rAnchors(s, x, y)
+    s:SetAnchors({ Minimum = { X = x, Y = y }, Maximum = { X = x, Y = y } })
+end
+local function rClip(w) w:SetClipping(CLIP) end
+local function rPressed(b) return b:IsPressed() end
+local function rHovered(b) return b:IsHovered() end
+local function rBtnColor(b) b:SetBackgroundColor(LC) end
+local function rTextColor(w)
+    w:SetColorAndOpacity({ SpecifiedColor = LC, ColorUseRule = 0 })
+end
+local function rShadow(w)
+    w:SetShadowOffset({ X = 1.0, Y = 1.0 })
+    w:SetShadowColorAndOpacity({ R = 0.0, G = 0.0, B = 0.0, A = 0.85 })
+end
+local function rFontSize(w, size)
+    local f = w.Font
+    f.Size = size
+    w:SetFont(f)
+end
+local function rJustify(w, j) w:SetJustification(j) end
+
+local function color(c, a)
+    LC.R, LC.G, LC.B = c[1] or 1, c[2] or 1, c[3] or 1
+    LC.A = a or c[4] or 1
+end
+
+local classCache = {}
+local function cls(path)
+    local c = classCache[path]
+    if c ~= nil and guard.alive(c) then return c end
+    c = guard.get(StaticFindObject, path)
+    classCache[path] = c
+    return c
+end
+
+local function new(kind)
+    local c = cls("/Script/UMG." .. kind)
+    if c == nil or S.tree == nil then return nil end
+    return guard.get(StaticConstructObject, c, S.tree)
+end
+
+-- a widget record caches every property we write
+local function rec(w, slot)
+    return { w = w, s = slot, x = nil, y = nil, sw = nil, sh = nil,
+             px = nil, py = nil, a = nil, vis = nil, tex = nil, col = nil, op = nil }
+end
+
+local function add(parent, w, z)
+    if w == nil or parent == nil then return nil end
+    local slot = guard.get(rAddChild, parent, w)
+    if slot == nil then return nil end
+    pcall(rAutoSize, slot, false)
+    pcall(rAlign, slot, 0, 0)
+    if z then pcall(rZ, slot, z) end
+    return rec(w, slot)
+end
+
+local function pos(r, x, y)
+    if r and (r.x ~= x or r.y ~= y) then
+        pcall(rPos, r.s, x, y); r.x, r.y = x, y
+    end
+end
+local function size(r, w, h)
+    if r and (r.sw ~= w or r.sh ~= h) then
+        pcall(rSize, r.s, w, h); r.sw, r.sh = w, h
+    end
+end
+local function rect(r, x, y, w, h) pos(r, x, y); size(r, w, h) end
+local function pivot(r, x, y)
+    if r and (r.px ~= x or r.py ~= y) then
+        pcall(rPivot, r.w, x, y); r.px, r.py = x, y
+    end
+end
+local function angle(r, a)
+    if r and r.a ~= a then pcall(rAngle, r.w, a); r.a = a end
+end
+local function vis(r, v)
+    if r and r.vis ~= v then pcall(rVis, r.w, v); r.vis = v end
+end
+local function show(r, on) vis(r, on and VIS.hitTestInvisible or VIS.collapsed) end
+local function brush(r, t)
+    if r and t and r.tex ~= t then
+        if pcall(rBrush, r.w, t) then r.tex = t end
+    end
+end
+-- colour as a table identity; callers pass long-lived tables
+local function tint(r, c, a)
+    if r and (r.col ~= c or r.op ~= a) then
+        color(c, a); pcall(rTint, r.w); r.col, r.op = c, a
+    end
+end
+local function opacity(r, a)
+    if r and r.ro ~= a then pcall(rOpacity, r.w, a); r.ro = a end
+end
+local function text(r, t)
+    if r and r.txt ~= t then pcall(rText, r.w, t); r.txt = t end
+end
+
+-- -------------------------------------------------------------------
+-- textures
+-- -------------------------------------------------------------------
+local function gameTexture(path)
+    local t = guard.get(StaticFindObject, path)
+    if not guard.alive(t) and LoadAsset then
+        guard.get(LoadAsset, path)   -- synchronous: build() only
+        t = guard.get(StaticFindObject, path)
+    end
+    if guard.alive(t) then return t end
+    return nil
+end
+
+local function fileTexture(name, dir, world)
+    if not dir then return nil end
+    local lib = cls("/Script/Engine.Default__KismetRenderingLibrary")
+    if lib == nil then return nil end
+    local path = dir .. "../icons/" .. name
+    local t = guard.get(function() return lib:ImportFileAsTexture2D(world, path) end)
+    if guard.alive(t) then return t end
+    guard.log("could not load " .. path)
+    return nil
+end
+
+-- -------------------------------------------------------------------
+-- round-mask strips, in units of the map radius
+-- -------------------------------------------------------------------
+local function stripLayout()
+    local R2 = STRIP_R * STRIP_R
+    local out, y = {}, -1.0
+    while y < 1.0 - 1e-6 and #out < 64 do
+        local lo, hi = 0.0, 1.0 - y
+        for _ = 1, 30 do
+            local h = (lo + hi) / 2
+            local y1 = y + h
+            local dn = (y <= 0 and y1 >= 0) and 0 or math.min(math.abs(y), math.abs(y1))
+            local df = math.max(math.abs(y), math.abs(y1))
+            if df * df - dn * dn <= R2 - 1 then lo = h else hi = h end
+        end
+        local h = math.max(lo, 0.005)
+        local y1 = math.min(1.0, y + h)
+        local df = math.max(math.abs(y), math.abs(y1))
+        out[#out + 1] = { y = y, h = y1 - y, w = math.sqrt(math.max(0, R2 - df * df)) }
+        y = y1
+    end
+    return out
+end
+
+-- -------------------------------------------------------------------
+-- build / destroy
+-- -------------------------------------------------------------------
+function M.destroy()
+    if S.widget and guard.alive(S.widget) then
+        guard.get(function() S.widget:RemoveFromParent() end)
+    end
+    for k in pairs(S) do S[k] = nil end
+    S.built = false
+    classCache = {}
+end
+
+local function poolSize(cfg)
+    return math.floor(cfg.maxPalIcons) + 96
+end
+
+function M.needsRebuild(cfg)
+    return not S.built or S.shape ~= cfg.shape or S.poolN ~= poolSize(cfg)
+        or not guard.alive(S.widget)
+end
+
+local function newText(parent, z, sz)
+    local r = add(parent, new("TextBlock"), z)
+    if r then
+        pcall(rAutoSize, r.s, true)
+        pcall(rShadow, r.w)
+        if sz then pcall(rFontSize, r.w, sz) end
+    end
+    return r
+end
+
+local function newButton(parent, z)
+    local r = add(parent, new("Button"), z)
+    if r then
+        color({ 1, 1, 1 }, 0.0)
+        pcall(rBtnColor, r.w)
+        vis(r, VIS.collapsed)
+    end
+    return r
+end
+
+function M.build(pc, cfg, dir)
+    M.destroy()
+    local world = guard.get(function() return pc:GetWorld() end)
+    local wbl = cls("/Script/UMG.Default__WidgetBlueprintLibrary")
+    local uw = cls("/Script/UMG.UserWidget")
+    if not (world and wbl and uw) then return false end
+    local widget = guard.get(function() return wbl:Create(world, uw, pc) end)
+    if not guard.alive(widget) then
+        guard.log("could not create the widget")
+        return false
+    end
+    S.widget = widget
+    S.tree = guard.get(function() return widget.WidgetTree end)
+    if not S.tree then M.destroy(); return false end
+
+    local root = new("CanvasPanel")
+    if not root then M.destroy(); return false end
+    guard.get(function() S.tree.RootWidget = root end)
+    pcall(rVis, root, VIS.selfHitTestInvisible)
+    S.root = root
+
+    local frameW = new("CanvasPanel")
+    S.frame = add(root, frameW, 1)
+    if not S.frame then M.destroy(); return false end
+    pcall(rClip, frameW)
+    vis(S.frame, VIS.selfHitTestInvisible)
+
+    local round = cfg.shape == "round"
+    S.shape = cfg.shape
+
+    -- textures
+    S.tex = {}
+    for k, p in pairs(M.GAME_TEX) do S.tex[k] = gameTexture(p) end
+    S.terrainTex = gameTexture(map.texture)
+    for _, f in ipairs({ "ring", "dot", "badge", "arrow", "cone", "disc", "handle" }) do
+        S.tex[f] = fileTexture(f .. ".png", dir, world)
+    end
+    if not S.terrainTex then guard.log("world map texture not found; markers only") end
+    -- if the shipped PNGs could not be imported, fall back to game art
+    -- rather than drawing untextured (white) squares
+    S.tex.arrow = S.tex.arrow or gameTexture(ui("T_icon_map_player"))
+    S.tex.dot = S.tex.dot or S.tex.member
+
+    -- backdrop
+    if round then
+        S.backdrop = add(frameW, new("Image"), 0)
+        brush(S.backdrop, S.tex.disc)
+    else
+        S.backdrop = add(frameW, new("Border"), 0)
+    end
+
+    -- terrain
+    S.strips = {}
+    if S.terrainTex then
+        if round then
+            S.stripLayout = stripLayout()
+            for i, g in ipairs(S.stripLayout) do
+                local panel = new("CanvasPanel")
+                local pr = add(frameW, panel, 1)
+                if pr then
+                    pcall(rClip, panel)
+                    local ir = add(panel, new("Image"), 0)
+                    brush(ir, S.terrainTex)
+                    S.strips[i] = { p = pr, i = ir, g = g }
+                end
+            end
+        else
+            local ir = add(frameW, new("Image"), 1)
+            brush(ir, S.terrainTex)
+            S.strips[1] = { p = nil, i = ir, g = nil }
+        end
+    end
+
+    -- view cone
+    S.cone = add(frameW, new("Image"), 5)
+    brush(S.cone, S.tex.cone)
+
+    -- marker pool
+    S.pool = {}
+    local n = poolSize(cfg)
+    for i = 1, n do
+        local bg = add(frameW, new("Image"), 8)
+        local fg = add(frameW, new("Image"), 9)
+        if fg then
+            show(bg, false); show(fg, false)
+            pivot(fg, 0.5, 0.5)
+            S.pool[i] = { bg = bg, fg = fg, on = false, bgOn = false }
+        end
+    end
+    S.poolN = n
+
+    -- player
+    S.player = add(frameW, new("Image"), 50)
+    brush(S.player, S.tex.arrow)
+
+    -- bezel
+    if round then
+        S.ring = add(frameW, new("Image"), 60)
+        brush(S.ring, S.tex.ring)
+    else
+        S.bars = {}
+        for i = 1, 4 do S.bars[i] = add(frameW, new("Border"), 60) end
+    end
+
+    -- labels
+    S.north = newText(frameW, 70, 13)
+    text(S.north, "N")
+    pcall(rAlign, S.north and S.north.s, 0.5, 0.5)
+    S.scale = newText(frameW, 70, 10)
+    pcall(rAlign, S.scale and S.scale.s, 0.5, 1.0)
+
+    -- edit handles
+    S.moveBtn = newButton(frameW, 90)
+    S.grip = add(frameW, new("Image"), 95)
+    brush(S.grip, S.tex.handle)
+    show(S.grip, false)
+    S.gripBtn = newButton(frameW, 96)
+
+    -- outside the frame
+    S.toast = newText(root, 5, 12)
+    show(S.toast, false)
+    S.hint = newText(root, 5, 11)
+    show(S.hint, false)
+
+    guard.get(function() widget:AddToViewport(5) end)
+    S.wvis = nil
+    S.built = true
+    S.layoutKey = nil
+    M.applyLayout(cfg, true)
+    guard.log(string.format("minimap built (%s, %d strips, %d marker slots)",
+        cfg.shape, #S.strips, #S.pool))
+    return true
+end
+
+-- -------------------------------------------------------------------
+-- layout: corner, size, shape geometry, colours
+-- -------------------------------------------------------------------
+local ANCHOR = { TL = { 0, 0 }, TR = { 1, 0 }, BL = { 0, 1 }, BR = { 1, 1 } }
+M.ANCHOR = ANCHOR
+
+-- radius of the visible map in UI units
+local function radius(cfg)
+    local half = cfg.size / 2
+    if cfg.shape == "round" then return half * RING_INNER end
+    return half
+end
+M.radius = radius
+
+local EDIT_BORDER = { 0.10, 0.90, 1.00, 1.0 }
+local WHITE = { 1, 1, 1, 1 }
+
+function M.applyLayout(cfg, force)
+    if not S.built then return end
+    local key = cfg.corner .. "|" .. cfg.offsetX .. "|" .. cfg.offsetY .. "|" .. cfg.size
+        .. "|" .. cfg.opacity .. "|" .. cfg.mapOpacity .. "|" .. cfg.backdropOpacity
+        .. "|" .. cfg.borderSize .. "|" .. tostring(S.editing) .. "|" .. cfg.terrainTint[1]
+        .. cfg.terrainTint[2] .. cfg.terrainTint[3] .. "|" .. cfg.colorBackdrop[1]
+    if not force and key == S.layoutKey then return end
+    S.layoutKey = key
+
+    local a = ANCHOR[cfg.corner] or ANCHOR.TR
+    local sz = cfg.size
+    local half = sz / 2
+    local r = radius(cfg)
+
+    pcall(rAnchors, S.frame.s, a[1], a[2])
+    pcall(rAlign, S.frame.s, a[1], a[2])
+    local ox = a[1] == 0 and cfg.offsetX or -cfg.offsetX
+    local oy = a[2] == 0 and cfg.offsetY or -cfg.offsetY
+    S.frame.x, S.frame.sw = nil, nil
+    rect(S.frame, ox, oy, sz, sz)
+    opacity(S.frame, cfg.opacity)
+
+    -- backdrop
+    if S.shape == "round" then
+        local d = (r * STRIP_R) / DISC_EDGE * 2
+        rect(S.backdrop, half - d / 2, half - d / 2, d, d)
+        S.backdrop.col = nil
+        tint(S.backdrop, cfg.colorBackdrop, cfg.backdropOpacity)
+    else
+        rect(S.backdrop, 0, 0, sz, sz)
+        color(cfg.colorBackdrop, cfg.backdropOpacity)
+        pcall(rBrushColor, S.backdrop and S.backdrop.w)
+    end
+
+    -- strips
+    for _, st in ipairs(S.strips) do
+        if st.p then
+            local g = st.g
+            local x0 = half - g.w * r
+            local y0 = half + g.y * r
+            st.x0, st.y0 = x0, y0
+            -- round outward by a pixel so neighbours never leave a seam
+            rect(st.p, math.floor(x0), math.floor(y0),
+                 math.ceil(g.w * 2 * r) + 1, math.ceil(g.h * r) + 1)
+            st.x0, st.y0 = math.floor(x0), math.floor(y0)
+        else
+            st.x0, st.y0 = 0, 0
+        end
+        st.i.col = nil
+        tint(st.i, cfg.terrainTint, cfg.mapOpacity)
+    end
+
+    -- bezel
+    if S.ring then
+        rect(S.ring, 0, 0, sz, sz)
+        tint(S.ring, S.editing and EDIT_BORDER or cfg.colorBezel, 1.0)
+    elseif S.bars then
+        local bw = S.editing and math.max(3, cfg.borderSize + 2) or cfg.borderSize
+        local rects = { { 0, 0, sz, bw }, { 0, sz - bw, sz, bw }, { 0, 0, bw, sz }, { sz - bw, 0, bw, sz } }
+        for i, b in ipairs(S.bars) do
+            local q = rects[i]
+            rect(b, q[1], q[2], q[3], q[4])
+            color(S.editing and EDIT_BORDER or cfg.colorBezel, 1.0)
+            pcall(rBrushColor, b.w)
+            show(b, bw > 0)
+        end
+    end
+
+    -- labels
+    if S.north then
+        color(cfg.colorNorth, 1.0); pcall(rTextColor, S.north.w)
+    end
+    if S.scale then
+        color({ 0.9, 0.9, 1.0 }, 0.9); pcall(rTextColor, S.scale.w)
+        pos(S.scale, half, S.shape == "round" and half + r * 0.93 or sz - 4)
+    end
+
+    S.palColors = {
+        wild = cfg.colorWildPal, own = cfg.colorOwnPal,
+        alpha = cfg.colorAlphaPal, rare = cfg.colorRarePal,
+    }
+
+    -- edit handles
+    rect(S.moveBtn, 0, 0, sz, sz)
+    local g = 24
+    -- grip on the corner away from the anchor: dragging it outward grows the map
+    local gx = a[1] == 0 and (sz - g) or 0
+    local gy = a[2] == 0 and (sz - g) or 0
+    if S.shape == "round" then
+        local k = 0.5 + 0.5 * 0.7071 * RING_INNER
+        gx = (a[1] == 0 and sz * k or sz * (1 - k)) - g / 2
+        gy = (a[2] == 0 and sz * k or sz * (1 - k)) - g / 2
+    end
+    rect(S.grip, gx, gy, g, g)
+    rect(S.gripBtn, gx - 6, gy - 6, g + 12, g + 12)
+
+    -- toast and hint sit just outside the map, toward the screen centre
+    local below = a[2] == 0
+    for _, t in ipairs({ S.toast, S.hint }) do
+        if t then
+            pcall(rAnchors, t.s, a[1], a[2])
+            pcall(rAlign, t.s, a[1] == 0 and 0 or 1, below and 0 or 1)
+        end
+    end
+    local tx = ox
+    local ty = below and (oy + sz + 6) or (oy - sz - 6)
+    pos(S.toast, tx, ty)
+    pos(S.hint, tx, below and (ty + 20) or (ty - 20))
+    color({ 1.0, 0.85, 0.95 }, 1.0); pcall(rTextColor, S.toast and S.toast.w)
+    color({ 0.6, 0.95, 1.0 }, 1.0); pcall(rTextColor, S.hint and S.hint.w)
+end
+
+-- -------------------------------------------------------------------
+-- per-frame update
+-- -------------------------------------------------------------------
+local function markerTex(kind)
+    local t = S.tex[kind]
+    if t then return t end
+    return S.tex.dot
+end
+
+local used = 0
+
+-- place pool slot at frame-local centre (cx, cy)
+local function put(tex, cx, cy, sz, ang, col, alpha, badge, badgeCol)
+    used = used + 1
+    local e = S.pool[used]
+    if not e then return end
+    local fg = e.fg
+    brush(fg, tex)
+    size(fg, sz, sz)
+    pos(fg, cx - sz / 2, cy - sz / 2)
+    angle(fg, ang)
+    tint(fg, col, alpha)
+    if not e.on then show(fg, true); e.on = true end
+    if badge and S.tex.badge then
+        local bg = e.bg
+        local bs = sz * 1.45
+        brush(bg, S.tex.badge)
+        size(bg, bs, bs)
+        pos(bg, cx - bs / 2, cy - bs / 2)
+        tint(bg, badgeCol, alpha)
+        if not e.bgOn then show(bg, true); e.bgOn = true end
+    elseif e.bgOn then
+        show(e.bg, false); e.bgOn = false
+    end
+end
+
+local function cull(dx, dy, lim, round)
+    if round then return dx * dx + dy * dy <= lim * lim end
+    return math.abs(dx) <= lim and math.abs(dy) <= lim
+end
+
+local function clampTo(dx, dy, lim, round)
+    local ext = round and math.sqrt(dx * dx + dy * dy) or math.max(math.abs(dx), math.abs(dy))
+    if ext <= lim or ext == 0 then return dx, dy, false end
+    local f = lim / ext
+    return dx * f, dy * f, true
+end
+
+local KIND_CFG = {
+    travel = "colorTravel", dungeon = "colorDungeon", tower = "colorTower",
+    base = "colorBase", camp = "colorCamp",
+}
+
+function M.update(cfg, src, now)
+    if not S.built then return end
+    M.applyLayout(cfg)
+
+    local p = src.player
+    local half = cfg.size / 2
+    local r = radius(cfg)
+    local round = S.shape == "round"
+    local scale = r / (cfg.range * 100)          -- UI units per world unit
+    local rot = cfg.rotate and -p.yaw or 0
+    local px, py = p.x, p.y
+
+    -- terrain
+    if #S.strips > 0 then
+        local inside = map.inside(px, py)
+        local side = map.span() * scale
+        local u, v = map.toUV(px, py)
+        local left, top = half - u * side, half - v * side
+        for _, st in ipairs(S.strips) do
+            local ir = st.i
+            if inside then
+                rect(ir, left - st.x0, top - st.y0, side, side)
+                -- the pivot only matters while rotated; skipping it saves
+                -- one call per strip per frame in north-up mode
+                if rot ~= 0 then pivot(ir, u, v) end
+                angle(ir, rot)
+            end
+            show(ir, inside)
+        end
+    end
+
+    -- view cone (only meaningful when the map does not turn with you)
+    local coneSz = r * 1.1
+    if S.cone then
+        local on = cfg.viewCone and S.tex.cone ~= nil
+        if on then
+            rect(S.cone, half - coneSz / 2, half - coneSz / 2, coneSz, coneSz)
+            pivot(S.cone, 0.5, 0.5)
+            angle(S.cone, p.yaw + rot)
+            tint(S.cone, cfg.colorPlayer, 0.5)
+        end
+        show(S.cone, on)
+    end
+
+    used = 0
+    local is = cfg.iconScale
+
+    -- static points of interest: badge + game glyph; pinned to the rim
+    local poi = cfg.poiIconSize * is
+    local poiLim = r - poi * 0.75
+    for kind, list in pairs(src.static) do
+        local tex = markerTex(kind)
+        local col = cfg[KIND_CFG[kind] or "colorTravel"]
+        for i = 1, #list do
+            local q = list[i]
+            local dx, dy = map.delta(q.x, q.y, px, py, scale)
+            dx, dy = map.rotate(dx, dy, rot)
+            if cull(dx, dy, poiLim, round) then
+                put(tex, half + dx, half + dy, poi, 0, col, 1.0, true, col)
+            elseif cfg.edgeClamp then
+                local cx, cy = clampTo(dx, dy, poiLim, round)
+                put(tex, half + cx, half + cy, poi * 0.8, 0, col, 0.7, true, col)
+            end
+        end
+    end
+
+    -- pals, interpolated between scans so they glide instead of jumping
+    local dot = cfg.palDotSize * is
+    local alphaSz = poi * 1.1
+    local palLim = r - dot / 2
+    local pals = src.pals
+    local t = 1.0
+    if src.palSpan and src.palSpan > 0 then
+        t = math.min(1.0, (now - src.palAt) / src.palSpan)
+    end
+    local pc = S.palColors
+    for i = 1, #pals do
+        local q = pals[i]
+        local x = q.x0 + (q.x - q.x0) * t
+        local y = q.y0 + (q.y - q.y0) * t
+        local dx, dy = map.delta(x, y, px, py, scale)
+        dx, dy = map.rotate(dx, dy, rot)
+        if q.kind == "alpha" then
+            local cx, cy, pinned = clampTo(dx, dy, r - alphaSz * 0.75, round)
+            put(markerTex("alpha"), half + cx, half + cy, alphaSz, 0,
+                cfg.colorAlphaPal, pinned and 0.7 or 1.0, true, cfg.colorAlphaPal)
+        elseif cull(dx, dy, palLim, round) then
+            put(S.tex.dot, half + dx, half + dy, dot, 0, pc[q.kind], 1.0, false)
+        end
+    end
+
+    -- other players: always shown, pinned to the rim when far
+    local mem = cfg.playerIconSize * is * 0.85
+    for i = 1, #src.players do
+        local q = src.players[i]
+        local dx, dy = map.delta(q.x, q.y, px, py, scale)
+        dx, dy = map.rotate(dx, dy, rot)
+        local cx, cy, pinned = clampTo(dx, dy, r - mem * 0.6, round)
+        put(S.tex.arrow, half + cx, half + cy, mem, q.yaw + rot,
+            cfg.colorOtherPlayer, pinned and 0.75 or 1.0, false)
+    end
+
+    -- hide what is left of the pool
+    for i = used + 1, #S.pool do
+        local e = S.pool[i]
+        if e.on then show(e.fg, false); e.on = false end
+        if e.bgOn then show(e.bg, false); e.bgOn = false end
+    end
+
+    -- the player
+    local ps = cfg.playerIconSize * is
+    rect(S.player, half - ps / 2, half - ps / 2, ps, ps)
+    pivot(S.player, 0.5, 0.5)
+    angle(S.player, p.yaw + rot)
+    tint(S.player, cfg.colorPlayer, 1.0)
+
+    -- north: on the bezel band (round) or inside the edge (square)
+    if S.north then
+        show(S.north, cfg.northMarker)
+        if cfg.northMarker then
+            local nx, ny = map.rotate(0, -1, rot)
+            local d = round and (half * (1 + RING_INNER) / 2) or (half - 10)
+            if not round then d = d / math.max(math.abs(nx), math.abs(ny)) end
+            pos(S.north, math.floor(half + nx * d + 0.5), math.floor(half + ny * d + 0.5))
+        end
+    end
+
+    -- scale label
+    if S.scale then
+        show(S.scale, cfg.scaleLabel)
+        if cfg.scaleLabel then
+            local m = cfg.range
+            text(S.scale, m >= 1000 and string.format("%.1f km", m / 1000)
+                or string.format("%d m", math.floor(m + 0.5)))
+        end
+    end
+
+    -- toast fade
+    if S.toastUntil then
+        local left = S.toastUntil - now
+        if left <= 0 then
+            show(S.toast, false); S.toastUntil = nil
+        else
+            opacity(S.toast, math.min(1.0, left / 0.4))
+        end
+    end
+end
+
+function M.toast(msg, now)
+    if not S.toast then return end
+    text(S.toast, msg)
+    show(S.toast, true)
+    opacity(S.toast, 1.0)
+    S.toastUntil = now + 1.6
+end
+
+-- whole-widget visibility; in edit mode children may take the mouse
+function M.setShown(on)
+    if not S.widget then return end
+    local v = on and (S.editing and VIS.selfHitTestInvisible or VIS.hitTestInvisible)
+        or VIS.collapsed
+    if S.wvis ~= v then pcall(rVis, S.widget, v); S.wvis = v end
+end
+
+function M.setEditing(on, cfg)
+    S.editing = on
+    S.layoutKey = nil
+    vis(S.moveBtn, on and VIS.visible or VIS.collapsed)
+    vis(S.gripBtn, on and VIS.visible or VIS.collapsed)
+    show(S.grip, on)
+    show(S.hint, on)
+    if on then
+        text(S.hint, "drag to move  /  drag the grip to resize  /  scroll to zoom\n"
+            .. "F8 rotate  /  F9 shape  /  F7 done")
+    end
+    S.wvis = nil
+    M.applyLayout(cfg, true)
+end
+
+function M.buttons()
+    local mv = S.moveBtn and guard.get(rPressed, S.moveBtn.w) == true
+    local gr = S.gripBtn and guard.get(rPressed, S.gripBtn.w) == true
+    local hv = S.gripBtn and guard.get(rHovered, S.gripBtn.w) == true
+    if S.grip then
+        tint(S.grip, (gr or hv) and EDIT_BORDER or WHITE, 1.0)
+    end
+    return mv, gr
+end
+
+return M

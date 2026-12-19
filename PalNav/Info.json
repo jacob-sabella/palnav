@@ -1,0 +1,26 @@
+{
+  "ModName": "PalNav Minimap",
+  "PackageName": "PalNav",
+  "Thumbnail": "thumbnail.png",
+  "Version": "0.2.0-dev",
+  "DebugMode": true,
+  "MinRevision": 82182,
+  "Author": "PalNav",
+  "Dependencies": [
+    "UE4SSExperimentalPW"
+  ],
+  "Tags": [
+    "UE4SS",
+    "User Interface"
+  ],
+  "InstallRule": [
+    {
+      "Type": "Lua",
+      "Targets": [
+        "./Scripts",
+        "./icons",
+        "./enabled.txt"
+      ]
+    }
+  ]
+}

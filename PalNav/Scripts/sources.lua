@@ -1,0 +1,391 @@
+-- sources.lua: everything the map shows, read from the game.
+--
+-- Rule: no actor reference survives past the call that found it. Every
+-- result is copied into plain tables of numbers and strings. That is what
+-- keeps fast travel and sublevel streaming from turning a stale pointer
+-- into a crash.
+
+local guard = require("guard")
+
+local M = {}
+
+M.player  = { valid = false, x = 0, y = 0, z = 0, yaw = 0 }
+M.pals    = {}   -- { x0, y0, x, y, kind }  kind: wild | own | alpha | rare
+M.palAt   = 0    -- when M.pals was filled; renderer glides x0,y0 -> x,y
+M.palSpan = 0
+M.players = {}   -- { x, y, yaw }
+M.static  = {}   -- [kind] = { {x, y}, ... }
+M.paused  = 0    -- os.clock() until which scans are held back
+
+-- -------------------------------------------------------------------
+-- reflection thunks (hoisted so hot paths do not allocate closures)
+-- -------------------------------------------------------------------
+local function rIsLocal(pc) return pc:IsLocalPlayerController() end
+local function rPawn(pc) return pc.Pawn end
+local function rK2Pawn(pc) return pc:K2_GetPawn() end
+local function rLoc(a) local v = a:K2_GetActorLocation(); return v.X, v.Y, v.Z end
+local function rCtrlYaw(pc) return pc:GetControlRotation().Yaw end
+local function rActorYaw(a) return a:K2_GetActorRotation().Yaw end
+local function rName(o) return o:GetFName():ToString() end
+local function rIsA(o, c) return o:IsA(c) end
+local function rFriend(a, b) return a:IsFriend(b) end
+local function rRare(a) return a:GetCharacterParameterComponent().IndividualParameter:IsRarePal() end
+local function rProp(o, k) return o[k] end
+local function rNum(arr) return arr:GetArrayNum() end
+
+local function nameOf(o)
+    local ok, n = pcall(rName, o)
+    if ok and type(n) == "string" then return n end
+    return nil
+end
+
+local function locOf(a)
+    local ok, x, y, z = pcall(rLoc, a)
+    if ok and type(x) == "number" and type(y) == "number" and x == x and y == y then
+        return x, y, z or 0
+    end
+    return nil
+end
+
+local function bool(v)
+    if type(v) == "boolean" then return v end
+    if type(v) == "userdata" or type(v) == "table" then
+        local ok, x = pcall(function() return v:get() end)
+        if ok and type(x) == "boolean" then return x end
+    end
+    return nil
+end
+
+-- -------------------------------------------------------------------
+-- classes, looked up once
+-- -------------------------------------------------------------------
+local classes = {}
+local function class(path)
+    local c = classes[path]
+    if c ~= nil and guard.alive(c) then return c end
+    c = guard.get(StaticFindObject, path)
+    if c ~= nil and guard.alive(c) then
+        classes[path] = c
+        return c
+    end
+    classes[path] = nil
+    return nil
+end
+
+local function isA(o, path)
+    local c = class(path)
+    if c == nil then return false end
+    local ok, v = pcall(rIsA, o, c)
+    return ok and v == true
+end
+
+-- -------------------------------------------------------------------
+-- player
+-- -------------------------------------------------------------------
+local pc, pcRetry = nil, 0
+
+local function controller(now)
+    if guard.alive(pc) then return pc end
+    pc = nil
+    if now < pcRetry then return nil end
+    pcRetry = now + 1.0
+    local list = guard.get(FindAllOf, "PlayerController")
+    if type(list) ~= "table" then return nil end
+    local fallback
+    for _, c in ipairs(list) do
+        if guard.alive(c) then
+            local n = nameOf(c)
+            if n == nil or n:sub(1, 9) ~= "Default__" then
+                if guard.get(rIsLocal, c) == true then pc = c; return pc end
+                fallback = fallback or c
+            end
+        end
+    end
+    pc = fallback
+    return pc
+end
+
+-- the pawn is read fresh every call and never stored
+function M.pawn(now)
+    local c = controller(now)
+    if c == nil then return nil, nil end
+    local p = guard.get(rPawn, c)
+    if not guard.alive(p) then p = guard.get(rK2Pawn, c) end
+    if not guard.alive(p) then return nil, c end
+    return p, c
+end
+
+local TELEPORT = 50000 -- 500 m in one movement tick is not walking
+
+function M.updatePlayer(now)
+    local p, c = M.pawn(now)
+    local st = M.player
+    local x, y, z
+    if p ~= nil then x, y, z = locOf(p) end
+    if x == nil then
+        if st.valid then st.lostAt = now end
+        st.valid = false
+        return
+    end
+    local yaw = guard.get(rCtrlYaw, c)
+    if type(yaw) ~= "number" then yaw = guard.get(rActorYaw, p) end
+    if type(yaw) ~= "number" then yaw = st.yaw end
+
+    if st.valid then
+        local dx, dy = x - st.x, y - st.y
+        if dx * dx + dy * dy > TELEPORT * TELEPORT then
+            M.onTeleport(now)
+        end
+    elseif st.lostAt and now - st.lostAt > 1.0 then
+        -- the pawn was gone for a while (loading, respawn): start clean
+        M.onTeleport(now)
+    end
+    st.lostAt = nil
+    st.valid, st.x, st.y, st.z, st.yaw = true, x, y, z or 0, yaw
+end
+
+-- -------------------------------------------------------------------
+-- reset on teleport, fast travel, world change
+-- -------------------------------------------------------------------
+local palCache = {}   -- actor name -> { kind, at }
+local lastPos = {}    -- actor name -> { x, y } from the previous scan
+
+function M.onTeleport(now)
+    M.pals, M.players = {}, {}
+    M.static = {}
+    palCache = {}
+    lastPos = {}
+    M.palAt, M.palSpan = 0, 0
+    M.paused = now + 4.0
+    M.staticNext = now + 4.0
+    M.staticIndex = 1
+    classes = {}
+end
+
+-- -------------------------------------------------------------------
+-- characters: pals and other players
+-- -------------------------------------------------------------------
+local PLAYER_CLASS = "/Script/Pal.PalPlayerCharacter"
+local NPC_CLASS    = "/Script/Pal.PalNPC"
+
+local collector, collectorState, collectorTries = nil, 0, 0 -- 0 untried, 1 ok, 2 no
+
+local function findCollector()
+    local list = guard.get(FindAllOf, "PalObjectCollector")
+    if type(list) ~= "table" then return nil end
+    for _, o in ipairs(list) do
+        local n = nameOf(o)
+        if guard.alive(o) and (n == nil or n:sub(1, 9) ~= "Default__") then return o end
+    end
+    return nil
+end
+
+local buf = {}
+
+-- copy a reflected TArray of actors into buf; returns count or nil
+local function readArray(arr)
+    if arr == nil then return nil end
+    local n = guard.get(rNum, arr)
+    if type(n) ~= "number" then return nil end
+    local i = 0
+    local ok = pcall(function()
+        arr:ForEach(function(_, elem)
+            i = i + 1
+            buf[i] = elem:get()
+        end)
+    end)
+    if not ok then return nil end
+    for k = i + 1, #buf do buf[k] = nil end
+    return i
+end
+
+local lastFallback = -100
+
+local function characterList(now)
+    if collectorState ~= 2 then
+        if not guard.alive(collector) then
+            collector = findCollector()
+            if collector == nil then
+                collectorTries = collectorTries + 1
+                if collectorTries >= 5 then
+                    collectorState = 2
+                    guard.log("PalObjectCollector not found; scanning characters the slow way")
+                end
+            end
+        end
+        if collector ~= nil then
+            local n = readArray(guard.get(rProp, collector, "PalCharacter_All"))
+            if n ~= nil then
+                if collectorState == 0 then
+                    collectorState = 1
+                    guard.log("reading characters from PalObjectCollector")
+                end
+                return buf, n
+            end
+            collector = nil
+        end
+    end
+    -- full object walk: keep it rare
+    if now - lastFallback < 1.5 then return nil end
+    lastFallback = now
+    local list = guard.get(FindAllOf, "PalCharacter")
+    if type(list) ~= "table" then return buf, 0 end
+    return list, #list
+end
+
+local function classify(a, name, playerPawn, now)
+    local c = palCache[name]
+    if c and now - c.at < 3.0 then return c.kind end
+    local kind
+    if isA(a, PLAYER_CLASS) then
+        kind = "player"
+    elseif isA(a, NPC_CLASS) then
+        kind = "npc"
+    elseif name:find("_BOSS_", 1, true) then
+        kind = "alpha"
+    elseif playerPawn ~= nil and bool(guard.get(rFriend, a, playerPawn)) == true then
+        kind = "own"
+    elseif bool(guard.get(rRare, a)) == true then
+        kind = "rare"
+    else
+        kind = "wild"
+    end
+    if c then c.kind, c.at = kind, now else palCache[name] = { kind = kind, at = now } end
+    return kind
+end
+
+local palScratch = {}
+
+function M.scanCharacters(now, cfg)
+    if now < M.paused or not M.player.valid then return end
+    local list, n = characterList(now)
+    if list == nil then return end
+
+    local playerPawn = M.pawn(now)
+    local selfName = playerPawn and nameOf(playerPawn) or nil
+    local px, py = M.player.x, M.player.y
+    local maxD = cfg.palRange * 100
+    local maxD2 = maxD * maxD
+
+    local pals, players = {}, {}
+    local count = 0
+    for i = 1, n do
+        local a = list[i]
+        if a ~= nil and guard.alive(a) then
+            local name = nameOf(a)
+            if name and name ~= selfName and name:sub(1, 9) ~= "Default__" then
+                local x, y = locOf(a)
+                if x then
+                    local dx, dy = x - px, y - py
+                    local d2 = dx * dx + dy * dy
+                    local kind = classify(a, name, playerPawn, now)
+                    if kind == "player" then
+                        if cfg.showPlayers then
+                            players[#players + 1] = { x = x, y = y,
+                                yaw = guard.get(rActorYaw, a) or 0 }
+                        end
+                    elseif kind ~= "npc" and d2 <= maxD2 then
+                        local want = (kind == "wild" and cfg.showWildPals)
+                            or (kind == "rare" and cfg.showWildPals)
+                            or (kind == "own" and cfg.showOwnPals)
+                            or (kind == "alpha" and cfg.showAlphaPals)
+                        if want then
+                            count = count + 1
+                            local last = lastPos[name]
+                            palScratch[count] = { x = x, y = y, kind = kind, d2 = d2,
+                                x0 = last and last.x or x, y0 = last and last.y or y,
+                                name = name }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for k = count + 1, #palScratch do palScratch[k] = nil end
+
+    -- nearest first, capped
+    if count > cfg.maxPalIcons then
+        table.sort(palScratch, function(p, q) return p.d2 < q.d2 end)
+        count = cfg.maxPalIcons
+    end
+    local seen = {}
+    for k = 1, count do
+        local q = palScratch[k]
+        pals[k] = q
+        -- a pal that jumped (respawned, teleported) should not glide
+        local jx, jy = q.x - q.x0, q.y - q.y0
+        if jx * jx + jy * jy > 2000 * 2000 then q.x0, q.y0 = q.x, q.y end
+        seen[q.name] = { x = q.x, y = q.y }
+    end
+    lastPos = seen
+    M.palSpan = M.palAt > 0 and math.min(1.0, now - M.palAt) or 0
+    M.palAt = now
+
+    -- forget classification of actors that are gone
+    if math.random() < 0.05 then
+        for k, c in pairs(palCache) do
+            if now - c.at > 30 then palCache[k] = nil end
+        end
+    end
+
+    M.pals, M.players = pals, players
+end
+
+-- -------------------------------------------------------------------
+-- static points of interest: one class per tick, repeated slowly
+-- -------------------------------------------------------------------
+M.STATIC = {
+    { kind = "travel",  cfg = "showFastTravel", class = "PalLevelObjectUnlockableFastTravelPoint" },
+    { kind = "dungeon", cfg = "showDungeons",   class = "BP_DungeonEntrance_Base_C" },
+    { kind = "tower",   cfg = "showTowers",     class = "PalBossTower" },
+    { kind = "base",    cfg = "showBases",      class = "PalBuildObjectBaseCampPoint" },
+    { kind = "camp",    cfg = "showEnemyCamps", class = "PalNPCCampSpawnerBase" },
+}
+
+M.staticIndex = 1
+M.staticNext = 0
+
+function M.scanStatic(now, cfg)
+    if now < M.paused or now < M.staticNext or not M.player.valid then return end
+    local spec = M.STATIC[M.staticIndex]
+    M.staticIndex = M.staticIndex + 1
+    if M.staticIndex > #M.STATIC then
+        M.staticIndex = 1
+        M.staticNext = now + cfg.staticInterval
+    end
+    if not cfg[spec.cfg] then
+        M.static[spec.kind] = nil
+        return
+    end
+    local list = guard.get(FindAllOf, spec.class)
+    local out = {}
+    if type(list) == "table" then
+        for _, a in ipairs(list) do
+            if guard.alive(a) then
+                local n = nameOf(a)
+                if n == nil or n:sub(1, 9) ~= "Default__" then
+                    local x, y = locOf(a)
+                    -- (0, 0) is where unplaced or template actors sit
+                    if x and not (x == 0 and y == 0) then
+                        out[#out + 1] = { x = x, y = y }
+                    end
+                end
+            end
+        end
+    end
+    M.static[spec.kind] = out
+    if cfg.debug then
+        guard.log(string.format("static %s (%s): %d", spec.kind, spec.class, #out))
+    end
+end
+
+function M.reset()
+    pc = nil
+    collector, collectorState, collectorTries = nil, 0, 0
+    M.player.valid = false
+    M.onTeleport(os.clock())
+    M.paused = 0
+    M.staticNext = 0
+end
+
+return M

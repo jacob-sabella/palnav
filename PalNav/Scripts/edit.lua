@@ -1,0 +1,154 @@
+-- edit.lua: move and resize the map with the mouse.
+--
+-- F7 shows the cursor and puts the input mode in "game and UI", so mouse
+-- look stops while the cursor is free. The map's area becomes a transparent
+-- UMG Button: it swallows the click, so dragging the map never swings your
+-- weapon, and Button:IsPressed() is polled each tick to drive the drag.
+-- A second, smaller button is the resize grip. On release the map snaps to
+-- whichever screen corner is nearest, so it stays put at any resolution.
+
+local guard  = require("guard")
+local render = require("render")
+
+local M = { active = false }
+
+local wll, wbl
+local function lib()
+    if not guard.alive(wll) then wll = guard.get(StaticFindObject, "/Script/UMG.Default__WidgetLayoutLibrary") end
+    if not guard.alive(wbl) then wbl = guard.get(StaticFindObject, "/Script/UMG.Default__WidgetBlueprintLibrary") end
+    return wll, wbl
+end
+
+local function rMouse(l, w) local v = l:GetMousePositionOnViewport(w); return v.X, v.Y end
+local function rViewSize(l, w) local v = l:GetViewportSize(w); return v.X, v.Y end
+local function rViewScale(l, w) return l:GetViewportScale(w) end
+local function rWorld(pc) return pc:GetWorld() end
+
+local function mouse(pc)
+    local l = lib()
+    local w = guard.get(rWorld, pc)
+    if not (l and w) then return nil end
+    local ok, x, y = pcall(rMouse, l, w)
+    if ok and type(x) == "number" then return x, y end
+    return nil
+end
+
+-- viewport size in UI units (the same units as slot positions)
+local function viewport(pc)
+    local l = lib()
+    local w = guard.get(rWorld, pc)
+    if not (l and w) then return nil end
+    local ok, x, y = pcall(rViewSize, l, w)
+    local sc = guard.get(rViewScale, l, w)
+    if ok and type(x) == "number" and type(sc) == "number" and sc > 0 then
+        return x / sc, y / sc
+    end
+    return nil
+end
+
+local function cursor(pc, on)
+    pcall(function() pc.bShowMouseCursor = on end)
+    local _, b = lib()
+    if not b then return end
+    if on then
+        pcall(function() b:SetInputMode_GameAndUIEx(pc, nil, 0, false) end)
+    else
+        pcall(function() b:SetInputMode_GameOnly(pc) end)
+    end
+end
+
+-- top-left of the map in viewport UI units
+local function topLeft(cfg, vw, vh)
+    local a = render.ANCHOR[cfg.corner]
+    local x = a[1] == 0 and cfg.offsetX or (vw - cfg.offsetX - cfg.size)
+    local y = a[2] == 0 and cfg.offsetY or (vh - cfg.offsetY - cfg.size)
+    return x, y
+end
+
+-- store a top-left position as corner + offsets, choosing the nearest corner
+local function setTopLeft(cfg, x, y, vw, vh)
+    local cx, cy = x + cfg.size / 2, y + cfg.size / 2
+    local right, bottom = cx > vw / 2, cy > vh / 2
+    cfg.corner = (bottom and "B" or "T") .. (right and "R" or "L")
+    cfg.offsetX = math.floor(math.max(0, right and (vw - x - cfg.size) or x) + 0.5)
+    cfg.offsetY = math.floor(math.max(0, bottom and (vh - y - cfg.size) or y) + 0.5)
+end
+
+local drag = nil  -- { mode, mx, my, x, y, size }
+
+function M.enter(pc, cfg)
+    M.active = true
+    drag = nil
+    cursor(pc, true)
+    render.setEditing(true, cfg)
+end
+
+function M.exit(pc, cfg)
+    M.active = false
+    drag = nil
+    if pc then cursor(pc, false) end
+    render.setEditing(false, cfg)
+end
+
+-- returns true when the layout changed this tick
+function M.tick(pc, cfg, config)
+    if not M.active or pc == nil then return false end
+    local moving, sizing = render.buttons()
+    local mx, my = mouse(pc)
+    local vw, vh = viewport(pc)
+    if not (mx and vw) then return false end
+
+    if drag == nil then
+        if moving or sizing then
+            local x, y = topLeft(cfg, vw, vh)
+            drag = { mode = sizing and "size" or "move", mx = mx, my = my,
+                     x = x, y = y, size = cfg.size, corner = cfg.corner }
+        end
+        return false
+    end
+
+    if not (moving or sizing) then
+        -- released: snap to the nearest corner and keep it
+        local x, y = topLeft(cfg, vw, vh)
+        setTopLeft(cfg, x, y, vw, vh)
+        drag = nil
+        return true
+    end
+
+    local dx, dy = mx - drag.mx, my - drag.my
+    if drag.mode == "move" then
+        local x = math.max(0, math.min(vw - cfg.size, drag.x + dx))
+        local y = math.max(0, math.min(vh - cfg.size, drag.y + dy))
+        -- keep the drag-start corner while dragging so nothing jumps
+        cfg.corner = drag.corner
+        local a = render.ANCHOR[cfg.corner]
+        cfg.offsetX = a[1] == 0 and x or (vw - x - cfg.size)
+        cfg.offsetY = a[2] == 0 and y or (vh - y - cfg.size)
+    else
+        -- grow away from the anchored corner
+        local a = render.ANCHOR[drag.corner]
+        local sx = a[1] == 0 and 1 or -1
+        local sy = a[2] == 0 and 1 or -1
+        cfg.size = drag.size + (dx * sx + dy * sy) / 2
+        config.clamp()
+        cfg.size = math.floor(cfg.size + 0.5)
+    end
+    return true
+end
+
+-- scroll wheel, read from the controller's input state each tick
+local KEY_UP, KEY_DOWN
+local function rJust(pc, k) return pc:WasInputKeyJustPressed(k) end
+
+function M.wheel(pc)
+    if pc == nil then return 0 end
+    if KEY_UP == nil then
+        KEY_UP = { KeyName = FName("MouseScrollUp") }
+        KEY_DOWN = { KeyName = FName("MouseScrollDown") }
+    end
+    if guard.get(rJust, pc, KEY_UP) == true then return 1 end
+    if guard.get(rJust, pc, KEY_DOWN) == true then return -1 end
+    return 0
+end
+
+return M

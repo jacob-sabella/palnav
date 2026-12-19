@@ -1,0 +1,305 @@
+-- harness.lua: run PalNav under plain Lua 5.4 against a fake UE4SS/game.
+--
+-- Usage: lua5.4 tools/harness.lua <deployed Scripts dir>
+-- The Scripts dir must sit in a game-like tree:
+--   <root>/Mods/NativeMods/UE4SS/Mods/PalNav/Scripts
+-- It exercises build, per-frame update, scans, key binds, edit-mode drag,
+-- teleport and world change, and reports UObject calls per tick.
+
+local scriptDir = assert(arg[1], "pass the Scripts dir")
+package.path = scriptDir .. "/?.lua;" .. package.path
+
+local calls, callLog = 0, {}
+local errors = {}
+
+-- ---------------------------------------------------------------
+-- fake UObjects
+-- ---------------------------------------------------------------
+local Obj = {}
+local objCount = 0
+
+local function newObj(name, props)
+    objCount = objCount + 1
+    local o = props or {}
+    o.__name = name or ("Obj_" .. objCount)
+    o.__valid = true
+    return setmetatable(o, Obj)
+end
+
+Obj.__index = function(self, k)
+    local raw = rawget(Obj, k)
+    if raw then return raw end
+    -- unknown method: record and succeed
+    return function(_, ...)
+        calls = calls + 1
+        callLog[k] = (callLog[k] or 0) + 1
+        return nil
+    end
+end
+function Obj.IsValid(self) return self.__valid end
+function Obj.GetFName(self)
+    local n = self.__name
+    return { ToString = function() return n end }
+end
+function Obj.IsA(self, c) return self.__classes and self.__classes[c.__name] or false end
+
+-- widgets ----------------------------------------------------------
+local Slot = {}
+Slot.__index = function(_, k)
+    return function() calls = calls + 1; callLog["slot." .. k] = (callLog["slot." .. k] or 0) + 1 end
+end
+local function newWidget(kind)
+    local w = newObj(kind)
+    w.__kind = kind
+    w.AddChildToCanvas = function(self, child)
+        calls = calls + 1
+        return setmetatable({}, Slot)
+    end
+    w.IsPressed = function(self) calls = calls + 1; return self.__pressed == true end
+    w.IsHovered = function() calls = calls + 1; return false end
+    w.Font = { Size = 10 }
+    return w
+end
+
+local classes = {}
+local function class(path)
+    classes[path] = classes[path] or newObj(path:match("([^.]+)$"), { __path = path })
+    return classes[path]
+end
+
+-- the game ----------------------------------------------------------
+local world = newObj("World")
+local pawn = newObj("BP_Player_Female_C_1", { __classes = { PalPlayerCharacter = true } })
+local pawnPos = { X = -300000, Y = 100000, Z = 5000 }
+pawn.K2_GetActorLocation = function() calls = calls + 1; return pawnPos end
+pawn.K2_GetActorRotation = function() calls = calls + 1; return { Yaw = 45 } end
+
+local yaw = 30
+local pc = newObj("PalPlayerController_1", { Pawn = pawn })
+pc.IsLocalPlayerController = function() return true end
+pc.GetControlRotation = function() calls = calls + 1; return { Yaw = yaw } end
+pc.GetWorld = function() return world end
+pc.WasInputKeyJustPressed = function(_, k) calls = calls + 1; return false end
+
+local function mkChar(name, x, y, cls)
+    local c = newObj(name, { __classes = cls or {} })
+    c.__pos = { X = x, Y = y, Z = 0 }
+    c.K2_GetActorLocation = function(self) calls = calls + 1; return self.__pos end
+    c.K2_GetActorRotation = function() calls = calls + 1; return { Yaw = 90 } end
+    c.IsFriend = function() calls = calls + 1; return false end
+    c.GetCharacterParameterComponent = function()
+        return { IndividualParameter = { IsRarePal = function() return false end } }
+    end
+    return c
+end
+
+local chars = {
+    mkChar("BP_SheepBall_C_1", pawnPos.X + 3000, pawnPos.Y + 2000),
+    mkChar("BP_Kitsunebi_C_2", pawnPos.X - 4000, pawnPos.Y + 1000),
+    mkChar("BP_Anubis_BOSS_C_3", pawnPos.X + 9000, pawnPos.Y - 9000),
+    mkChar("BP_Player_Male_C_4", pawnPos.X + 20000, pawnPos.Y, { PalPlayerCharacter = true }),
+    mkChar("BP_Merchant_C_5", pawnPos.X + 1000, pawnPos.Y, { PalNPC = true }),
+    pawn,
+}
+for i = 1, 40 do
+    chars[#chars + 1] = mkChar("BP_Lamball_C_" .. (100 + i),
+        pawnPos.X + math.random(-14000, 14000), pawnPos.Y + math.random(-14000, 14000))
+end
+
+local statics = {
+    PalLevelObjectUnlockableFastTravelPoint = {
+        mkChar("FT_1", pawnPos.X + 5000, pawnPos.Y + 5000),
+        mkChar("FT_2", pawnPos.X + 900000, pawnPos.Y),   -- far: pinned or skipped
+    },
+    BP_DungeonEntrance_Base_C = { mkChar("Dungeon_1", pawnPos.X - 6000, pawnPos.Y + 3000) },
+    PalBossTower = { mkChar("Tower_1", pawnPos.X - 50000, pawnPos.Y - 20000) },
+    PalBuildObjectBaseCampPoint = { mkChar("Base_1", pawnPos.X + 1500, pawnPos.Y - 1500) },
+}
+
+-- libraries
+local wbl = newObj("Default__WidgetBlueprintLibrary")
+wbl.Create = function(_, w, c, owner)
+    local uw = newWidget("UserWidget")
+    uw.WidgetTree = newObj("WidgetTree")
+    return uw
+end
+local wll = newObj("Default__WidgetLayoutLibrary")
+local mouse = { X = 1700, Y = 150 }
+wll.GetMousePositionOnViewport = function() calls = calls + 1; return mouse end
+wll.GetViewportSize = function() return { X = 3840, Y = 2160 } end
+wll.GetViewportScale = function() return 2.0 end
+local krl = newObj("Default__KismetRenderingLibrary")
+krl.ImportFileAsTexture2D = function(_, w, path)
+    local f = io.open(path, "rb")
+    if not f then table.insert(errors, "missing icon file " .. path); return nil end
+    f:close()
+    return newObj("Tex:" .. path)
+end
+
+-- ---------------------------------------------------------------
+-- UE4SS globals
+-- ---------------------------------------------------------------
+local constructed = 0
+function StaticFindObject(path)
+    calls = calls + 1
+    if path == "/Script/UMG.Default__WidgetBlueprintLibrary" then return wbl end
+    if path == "/Script/UMG.Default__WidgetLayoutLibrary" then return wll end
+    if path == "/Script/Engine.Default__KismetRenderingLibrary" then return krl end
+    if path:find("^/Game/") then return newObj("Tex:" .. path) end
+    return class(path)
+end
+function StaticConstructObject(c, outer)
+    calls = calls + 1
+    constructed = constructed + 1
+    return newWidget(c.__name)
+end
+function FindAllOf(name)
+    calls = calls + 1
+    if name == "PlayerController" then return { pc } end
+    if name == "PalCharacter" then return chars end
+    if statics[name] then return statics[name] end
+    return nil
+end
+function FText(s) return s end
+function FName(s) return s end
+LoadAsset = function() end
+
+local binds = {}
+Key = setmetatable({}, { __index = function(_, k) return k end })
+function RegisterKeyBind(k, fn) binds[k] = fn end
+local loopFn, loopMs
+function LoopAsync(ms, fn) loopFn, loopMs = fn, ms end
+function ExecuteInGameThread(fn) fn() end
+function RegisterLoadMapPreHook(fn) _G.__loadMapPre = fn end
+
+local logLines = {}
+local realPrint = print
+print = function(s) logLines[#logLines + 1] = s end
+
+-- fake time
+local clock = 0
+os.clock = function() return clock end
+
+-- class identity for IsA
+class("/Script/Pal.PalPlayerCharacter").__name = "PalPlayerCharacter"
+class("/Script/Pal.PalNPC").__name = "PalNPC"
+
+-- ---------------------------------------------------------------
+-- run
+-- ---------------------------------------------------------------
+dofile(scriptDir .. "/main.lua")
+assert(loopFn, "main.lua did not start a loop")
+
+local function step(n, dt, move)
+    for _ = 1, n do
+        clock = clock + (dt or 0.033)
+        if move then
+            pawnPos.X = pawnPos.X + 30
+            yaw = (yaw + 2) % 360
+            for _, c in ipairs(chars) do
+                if c ~= pawn then c.__pos.X = c.__pos.X + math.random(-40, 40) end
+            end
+        end
+        loopFn()
+    end
+end
+
+local render = require("render")
+local sources = require("sources")
+local config = require("config")
+
+-- warm up: build + scans
+step(30, 0.033, true)
+assert(render.state.built, "widget was not built")
+assert(#sources.pals >= 3, "expected pals on the map, got " .. #sources.pals)
+assert(#sources.players == 1, "expected one other player, got " .. #sources.players)
+local kinds = {}
+for _, q in ipairs(sources.pals) do kinds[q.kind] = (kinds[q.kind] or 0) + 1 end
+assert(kinds.alpha == 1, "alpha pal not classified")
+assert(sources.static.travel and #sources.static.travel == 2, "fast travel points missing")
+assert(sources.static.base and #sources.static.base == 1, "base missing")
+local built = constructed
+
+-- steady state: measure calls per tick while walking and turning
+calls = 0
+for k in pairs(callLog) do callLog[k] = nil end
+local N = 300
+step(N, 0.033, true)
+local perTick = calls / N
+
+-- standing still: everything cached should go quiet (pals still drift)
+for _, c in ipairs(chars) do c.__moving = false end
+calls = 0
+local S0 = 0
+clock = clock + 1
+for _ = 1, 100 do clock = clock + 0.033; loopFn() end
+local stillPerTick = calls / 100
+
+-- keys
+binds.PAGE_UP(); binds.PAGE_UP(); binds.F8(); binds.F9()
+step(5)
+assert(config.values.shape == "square", "F9 did not switch shape")
+step(80) -- rebuild happens within 2 s
+assert(render.state.built and render.state.shape == "square", "square rebuild failed")
+binds.F9(); step(80)
+assert(render.state.shape == "round", "round rebuild failed")
+
+-- edit mode: drag the map from the top right to the bottom left
+binds.F7(); step(2)
+assert(require("edit").active, "edit mode did not start")
+render.state.moveBtn.w.__pressed = true
+mouse.X, mouse.Y = 1700, 150; step(1)
+mouse.X, mouse.Y = 300, 900; step(3)
+render.state.moveBtn.w.__pressed = false; step(1)
+assert(config.values.corner == "BL", "snap expected BL, got " .. config.values.corner)
+-- resize with the grip
+local before = config.values.size
+render.state.gripBtn.w.__pressed = true
+mouse.X, mouse.Y = 500, 900; step(1)
+mouse.X, mouse.Y = 560, 840; step(2)
+render.state.gripBtn.w.__pressed = false; step(1)
+binds.F7(); step(2)
+assert(not require("edit").active, "edit mode did not end")
+
+-- teleport: caches cleared, scans paused, then refilled
+pawnPos.X = pawnPos.X + 200000
+step(2)
+assert(#sources.pals == 0, "pals should be cleared on teleport")
+step(200, 0.033)
+
+-- world change
+_G.__loadMapPre()
+assert(not render.state.built, "widget should be gone after world change")
+step(100)
+assert(render.state.built, "widget should rebuild after world change")
+
+-- pawn lost (loading screen) for a while
+pc.Pawn = nil
+step(200)
+pc.Pawn = pawn
+step(100)
+assert(render.state.built, "widget should come back after the pawn returns")
+
+print = realPrint
+local errs = {}
+for _, l in ipairs(logLines) do
+    if l:find("error", 1, true) then errs[#errs + 1] = l end
+end
+print(string.format("built with %d widgets", built))
+print(string.format("UObject calls per tick: %.1f moving, %.1f standing", perTick, stillPerTick))
+print(string.format("size %d -> %d after grip drag; corner %s, offsets %s,%s",
+    before, config.values.size, config.values.corner, config.values.offsetX, config.values.offsetY))
+print(string.format("pals on map: %d, players: %d", #sources.pals, #sources.players))
+local top = {}
+for k, v in pairs(callLog) do top[#top + 1] = { k, v } end
+table.sort(top, function(a, b) return a[2] > b[2] end)
+for i = 1, math.min(8, #top) do print(string.format("  %-28s %d", top[i][1], top[i][2])) end
+for _, e in ipairs(errors) do print("HARNESS: " .. e) end
+if #errs > 0 then
+    print("LOGGED ERRORS:")
+    for _, e in ipairs(errs) do print("  " .. e) end
+    os.exit(1)
+end
+print("--- log ---")
+for _, l in ipairs(logLines) do io.write(l) end
+print("OK")
