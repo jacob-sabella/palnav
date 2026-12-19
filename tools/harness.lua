@@ -172,6 +172,13 @@ function LoopAsync(ms, fn) loopFn, loopMs = fn, ms end
 function ExecuteInGameThread(fn) fn() end
 function RegisterLoadMapPreHook(fn) _G.__loadMapPre = fn end
 
+-- UE4SS shared variables (survive hot reload)
+local shared = {}
+ModRef = {
+    SetSharedVariable = function(_, k, v) shared[k] = v end,
+    GetSharedVariable = function(_, k) return shared[k] end,
+}
+
 local logLines = {}
 local realPrint = print
 print = function(s) logLines[#logLines + 1] = s end
@@ -279,6 +286,18 @@ step(200)
 pc.Pawn = pawn
 step(100)
 assert(render.state.built, "widget should come back after the pawn returns")
+
+-- hot reload: a second copy of the mod must remove the first one's widget
+local oldWidget = render.state.widget
+assert(shared["PalNav.Widget"] == oldWidget, "widget not shared")
+for _, m in ipairs({ "main", "render", "sources", "config", "edit", "options", "map", "guard" }) do
+    package.loaded[m] = nil
+end
+local removed = false
+oldWidget.RemoveFromParent = function() removed = true end
+dofile(scriptDir .. "/main.lua")
+step(3)
+assert(removed, "old widget was not removed after a reload")
 
 print = realPrint
 local errs = {}

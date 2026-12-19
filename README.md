@@ -47,7 +47,7 @@ installed, the common settings also appear in the game's own options screen.
 ```
 python3 tools/make_icons.py PalNav/icons   # regenerate the art
 tools/test.sh                              # run under a fake UE4SS (lua5.4)
-tools/deploy.sh --live                     # update the installed copy too
+tools/deploy.sh --live                     # update the installed copy, then Ctrl+R in game
 ```
 
 `Info.json` ships with `DebugMode: true`, so the game reinstalls the package on

@@ -76,7 +76,20 @@ end
 
 local drag = nil  -- { mode, mx, my, x, y, size }
 
+local function shareEditing(on)
+    if ModRef then pcall(function() ModRef:SetSharedVariable("PalNav.Editing", on) end) end
+end
+
+-- after a hot reload in edit mode, give the mouse back to the game
+function M.recover(pc)
+    if not ModRef or pc == nil then return end
+    local ok, on = pcall(function() return ModRef:GetSharedVariable("PalNav.Editing") end)
+    if ok and on == true then cursor(pc, false) end
+    shareEditing(false)
+end
+
 function M.enter(pc, cfg)
+    shareEditing(true)
     M.active = true
     drag = nil
     cursor(pc, true)
@@ -84,6 +97,7 @@ function M.enter(pc, cfg)
 end
 
 function M.exit(pc, cfg)
+    shareEditing(false)
     M.active = false
     drag = nil
     if pc then cursor(pc, false) end

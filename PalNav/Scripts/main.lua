@@ -158,9 +158,18 @@ local function setShown(on)
     if shown ~= on then render.setShown(on); shown = on end
 end
 
+local recovered = false
+
 local function tick()
     now = os.clock()
     drain()
+
+    -- first tick after a (re)load: clear anything a previous copy left behind
+    if not recovered then
+        recovered = true
+        render.removeLeftover()
+        edit.recover(currentPC())
+    end
 
     sources.updatePlayer(now)
     local p = sources.player

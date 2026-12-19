@@ -242,10 +242,29 @@ end
 -- -------------------------------------------------------------------
 -- build / destroy
 -- -------------------------------------------------------------------
+-- The widget is also recorded in a UE4SS shared variable. Those survive a
+-- hot reload (Ctrl+R), so the fresh copy of the mod can find and remove the
+-- old map instead of leaving two on screen. See main.lua.
+local SHARED = "PalNav.Widget"
+local function share(w)
+    if ModRef then pcall(function() ModRef:SetSharedVariable(SHARED, w) end) end
+end
+
+function M.removeLeftover()
+    if not ModRef then return end
+    local ok, w = pcall(function() return ModRef:GetSharedVariable(SHARED) end)
+    if ok and w ~= nil and guard.alive(w) then
+        guard.get(function() w:RemoveFromParent() end)
+        guard.log("removed the map left over from before a reload")
+    end
+    share(nil)
+end
+
 function M.destroy()
     if S.widget and guard.alive(S.widget) then
         guard.get(function() S.widget:RemoveFromParent() end)
     end
+    share(nil)
     for k in pairs(S) do S[k] = nil end
     S.built = false
     classCache = {}
@@ -292,6 +311,7 @@ function M.build(pc, cfg, dir)
         return false
     end
     S.widget = widget
+    share(widget)
     S.tree = guard.get(function() return widget.WidgetTree end)
     if not S.tree then M.destroy(); return false end
 
