@@ -105,17 +105,24 @@ local function closePanel()
     config.save(); saveAt = nil
 end
 
+local panelFirstTick = false
 local function openPanel()
     local pc = currentPC()
     if pc == nil then return end
     if edit.active then edit.exit(pc, cfg) end
+    -- step-by-step trail (one line each, flushed as written): if the game
+    -- ever stops while the panel opens, the log's last line says where
+    guard.log("panel: opening")
     local ok = panel.show(pc, function() return cfg end, {
         close = closePanel,
         edit = function() closePanel(); push("edit") end,
     })
+    guard.log("panel: built, " .. tostring(ok))
     if ok then
         edit.setFocus(panel.state.widget)
         edit.cursor(pc, true)
+        guard.log("panel: input taken")
+        panelFirstTick = true
     end
 end
 
@@ -280,6 +287,7 @@ end
 local function panelStep()
     edit.reassert(currentPC(), os.clock())
     local ch = panel.tick()
+    if panelFirstTick then panelFirstTick = false; guard.log("panel: first frame done") end
     if not ch then return end
     config.clamp()
     if ch.zoom then
