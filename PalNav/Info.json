@@ -2,10 +2,10 @@
   "ModName": "PalNav Minimap",
   "PackageName": "PalNav",
   "Thumbnail": "thumbnail.png",
-  "Version": "0.2.0-dev",
-  "DebugMode": true,
+  "Version": "0.3.0",
+  "DebugMode": false,
   "MinRevision": 82182,
-  "Author": "PalNav",
+  "Author": "jacob-sabella",
   "Dependencies": [
     "UE4SSExperimentalPW"
   ],

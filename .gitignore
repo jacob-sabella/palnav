@@ -1,1 +1,5 @@
 *.settings.lua
+__pycache__/
+*.pyc
+luac.out
+dist/
