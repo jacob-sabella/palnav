@@ -256,6 +256,14 @@ function StaticConstructObject(c, outer)
     constructed = constructed + 1
     return newWidget(c.__name)
 end
+local loadingUp = false
+local loadingMgr = newObj("LoadingScreenManager_0")
+loadingMgr.GetLoadingScreenDisplayStatus = function() calls = calls + 1; return loadingUp end
+function FindFirstOf(name)
+    calls = calls + 1
+    if name == "LoadingScreenManager" then return loadingMgr end
+    return nil
+end
 function FindAllOf(name)
     calls = calls + 1
     if name == "PlayerController" then return { pc } end
@@ -619,6 +627,15 @@ do
     menuStack.DisplayedWidget = nil; pc.bShowMouseCursor = false
     step(10)
     assert(w.__vis ~= 1, "map should come back after menus close")
+end
+-- loading screens hide the map, whatever the menu setting
+do
+    local w = render.state.widget
+    assert(w.__vis ~= 1, "map should be up before the loading screen")
+    loadingUp = true; step(10)
+    assert(w.__vis == 1, "map should hide on a loading screen")
+    loadingUp = false; step(10)
+    assert(w.__vis ~= 1, "map should come back after loading")
 end
 do
     local clash = false

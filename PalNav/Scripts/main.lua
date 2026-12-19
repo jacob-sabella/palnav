@@ -354,6 +354,12 @@ local function tick()
         if pcK then guard.try("key check", checkKeys, pcK) end
     end
 
+    -- never over a loading screen
+    if uistate.loading(now) then
+        setShown(false)
+        return
+    end
+
     -- full-screen game menus (map, settings, inventory...) hide the map;
     -- gameplay and the Esc menu show it
     if cfg.hideInMenus and uistate.update(now, currentPC(), panel.open or edit.active) then

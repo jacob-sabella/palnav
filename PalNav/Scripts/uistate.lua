@@ -108,9 +108,47 @@ function M.update(now, pc, ownWidgetsOpen)
     return menu
 end
 
+-- -------------------------------------------------------------------
+-- loading screens: the game uses CommonLoadingScreen, whose manager (a
+-- game-instance subsystem, alive for the whole session) says whether a
+-- loading screen is up. One call every 0.15 s.
+-- -------------------------------------------------------------------
+local mgr, mgrAt = nil, -100
+local loadNext = 0
+local loadWarned = false
+local function rLoading(m) return m:GetLoadingScreenDisplayStatus() end
+
+function M.loading(now)
+    if now < loadNext then return M.isLoading end
+    loadNext = now + 0.15
+    if not (mgr and guard.alive(mgr)) then
+        mgr = nil
+        if now - mgrAt < 5.0 then M.isLoading = false; return false end
+        mgrAt = now
+        mgr = guard.get(FindFirstOf, "LoadingScreenManager")
+        if not (mgr and guard.alive(mgr)) then mgr = nil; M.isLoading = false; return false end
+    end
+    local ok, v = pcall(rLoading, mgr)
+    if not ok then
+        if not loadWarned then
+            loadWarned = true
+            guard.log("loading screen status not readable: " .. tostring(v))
+        end
+        M.isLoading = false
+        return false
+    end
+    local on = v == true
+    if on ~= (M.isLoading or false) then
+        guard.log(on and "loading screen: minimap hidden" or "loading screen gone")
+    end
+    M.isLoading = on
+    return on
+end
+
 function M.reset()
     stacks, stacksAt, nextCheck = {}, -100, 0
     M.menu, M.top = false, nil
+    mgr, mgrAt, loadNext, M.isLoading = nil, -100, 0, false
 end
 
 return M
