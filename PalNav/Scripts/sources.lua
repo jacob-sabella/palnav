@@ -520,6 +520,8 @@ end
 
 M.sweepNext = 0
 
+local function rPtFlags(o) return o.bShowInCompass, o.bShowInMap, o.bShouldDisplay end
+
 local function sweepPoints(now, cfg)
     sweepId = sweepId + 1
     local list = guard.get(FindAllOf, "PalLocationPoint")
@@ -546,8 +548,20 @@ local function sweepPoints(now, cfg)
                                 c.x, c.y = x, y
                             end
                             c.at = now
+                            if spec.compassOnly then
+                                local okf, cmp, mapf, disp = pcall(rPtFlags, o)
+                                c.on = okf and cmp == true
+                                local sig = string.format("compass=%s map=%s display=%s",
+                                    tostring(cmp), tostring(mapf), tostring(disp))
+                                if c.sig ~= sig then
+                                    c.sig = sig
+                                    local px, py = M.player.x, M.player.y
+                                    local d = c.x and math.sqrt((c.x - px) ^ 2 + (c.y - py) ^ 2) / 100 or -1
+                                    guard.log(string.format("%s point %s, %.0f m away", c.cat, sig, d))
+                                end
+                            end
                         end
-                        if c.x then
+                        if c.x and (not spec.compassOnly or c.on) then
                             local l = out[c.cat]
                             if not l then l = {}; out[c.cat] = l end
                             l[#l + 1] = { x = c.x, y = c.y }

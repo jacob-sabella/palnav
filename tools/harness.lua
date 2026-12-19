@@ -158,7 +158,7 @@ end } }
 -- location points (the world map's data). Enum values are made up; PalNav
 -- must read them from the enum, never assume them.
 local LTYPES = { "Undefined", "PointFastTravel", "PointBaseCamp", "CustomMarker",
-                 "GuildMarker", "GuildPin", "Oilrig" }
+                 "GuildMarker", "GuildPin", "Oilrig", "QuestStatic" }
 local function mkPoint(name, typeName, x, y)
     local v
     for i, n in ipairs(LTYPES) do if n == typeName then v = (i - 1) * 3 + 7 end end
@@ -173,7 +173,13 @@ local points = {
     mkPoint("LP_FT_1", "PointFastTravel", pawnPos.X + 5000, pawnPos.Y + 5000),
     mkPoint("LP_FT_2", "PointFastTravel", pawnPos.X + 900000, pawnPos.Y),
     mkPoint("LP_Oil", "Oilrig", pawnPos.X, pawnPos.Y + 7000),   -- not shown
+    -- quest targets: every active quest has one; only the tracked one is on
+    -- the game's compass
+    mkPoint("LP_Quest_Tracked", "QuestStatic", pawnPos.X - 270000, pawnPos.Y),
+    mkPoint("LP_Quest_Other", "QuestStatic", pawnPos.X + 60000, pawnPos.Y + 9000),
 }
+points[4].bShowInCompass, points[4].bShowInMap, points[4].bShouldDisplay = true, true, true
+points[5].bShowInCompass, points[5].bShowInMap, points[5].bShouldDisplay = false, true, true
 -- containers as UE4SS hands them to Lua: ForEach with params that :get()
 local function param(v) return { get = function() return v end } end
 local function tarray(items)
@@ -344,6 +350,8 @@ local config = require("config")
 step(90, 0.033, true)  -- two slow-path scans (1.5 s apart) settle the pals
 assert(render.state.built, "widget was not built")
 assert(#sources.pals >= 3, "expected pals on the map, got " .. #sources.pals)
+assert(sources.static.quest and #sources.static.quest == 1,
+    "only the tracked quest should show, got " .. (sources.static.quest and #sources.static.quest or 0))
 assert(#sources.players == 3, "expected three other players (one far), got " .. #sources.players)
 do
     local named = {}
@@ -381,8 +389,9 @@ do
     end
     assert(iconSeen["00"] and iconSeen["01"], "custom markers should use their in-game icons")
     table.sort(shown)
-    assert(#shown == 2 and shown[1] == "9.0km" and shown[2] == "FR 5.0km",
-        "expected rim labels '9.0km' (custom) and 'FR 5.0km' (far player), got: " .. table.concat(shown, ", "))
+    assert(#shown == 3 and shown[1] == "2.7km" and shown[2] == "9.0km" and shown[3] == "FR 5.0km",
+        "expected rim labels '2.7km' (tracked quest), '9.0km' (custom) and 'FR 5.0km' (far player), got: "
+        .. table.concat(shown, ", "))
     io.stderr:write("rim labels: ", table.concat(shown, ", "), "\n")
 end
 local built = constructed

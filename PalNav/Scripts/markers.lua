@@ -37,8 +37,11 @@ M.LIST = {
       types = { "GuildMarker", "GuildPin" },
       tex = "file:flag", color = C(0.40, 1.00, 0.55), size = 1.2,
       def = { show = true, range = 0, pin = true, label = true } },
-    { id = "quest",     name = "Tracked quests",   src = "points", every = 2,
-      types = { "QuestTrackingActor" }, classes = { "PalLocationPoint_QuestTracking" },
+    -- quest points exist for every active quest; the tracked one is the one
+    -- the game puts on the compass (bShowInCompass), so only those show
+    { id = "quest",     name = "Tracked quests",   src = "points", every = 2, compassOnly = true,
+      types = { "QuestTrackingActor", "QuestStatic" },
+      classes = { "PalLocationPoint_QuestTracking", "PalLocationPoint_QuestStatic" },
       tex = "file:excl", color = C(1.00, 0.92, 0.45), size = 1.1,
       def = { show = true, range = 0, pin = true, label = true } },
     { id = "death",     name = "Death chests",     src = "points", every = 3,
