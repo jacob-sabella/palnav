@@ -20,6 +20,10 @@ This is early. It works in my game, but there will be rough edges. If something 
 
 ## Install
 
+Subscribe to [PalNav on the Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3859189469). Steam pulls in UE4SS Experimental (Palworld), which it needs. Then start Palworld, go to Options > Mod Management, enable UE4SS and PalNav, save and restart.
+
+### Without the Workshop
+
 PalNav runs inside UE4SS Experimental (Palworld), so subscribe to that on the Steam Workshop first (item 3625223587).
 
 1. Download `PalNav-<version>.zip` from the [releases page](https://github.com/jacob-sabella/palnav/releases).
