@@ -261,6 +261,7 @@ local function editStep()
         render.applyLayout(cfg)
         dirty()
     end
+    render.hover(cfg, edit.hoverPoint(pc, cfg))
     local w = edit.wheel(pc)
     if w > 0 then zoom(1 / cfg.zoomStep) elseif w < 0 then zoom(cfg.zoomStep) end
 end

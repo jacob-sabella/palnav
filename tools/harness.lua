@@ -378,6 +378,37 @@ assert(require("edit").active, "edit mode did not start")
 assert(render.state.widget.__vis == 4, "edit mode: widget must let children take the mouse, vis=" .. tostring(render.state.widget.__vis))
 assert(render.state.widget.__z == 100, "edit mode: widget must sit above the HUD")
 assert(render.state.moveBtn.w.__vis == 0, "edit mode: move button must be hit-testable")
+-- hover: point at a drawn icon, the tooltip lists it
+do
+    step(3)
+    local hl, hn = render.hitList()
+    assert(hn > 0, "edit mode should record drawn icons for hovering")
+    local target
+    for i = 1, hn do if hl[i].id == "base" then target = hl[i] end end
+    target = target or hl[1]
+    local c = config.values
+    local vw, vh = 1920, 1080
+    local a = render.ANCHOR[c.corner]
+    local x0 = a[1] == 0 and c.offsetX or (vw - c.offsetX - c.size)
+    local y0 = a[2] == 0 and c.offsetY or (vh - c.offsetY - c.size)
+    local sx, sy = mouse.X, mouse.Y
+    mouse.X, mouse.Y = x0 + target.x + 2, y0 + target.y - 1   -- UI units, just off centre
+    step(2)
+    local tip = render.state.tip
+    assert(tip and tip.vis ~= 1 and render.state.tipOn, "tooltip should show over an icon")
+    local lines = {}
+    for _, l in ipairs(render.state.tipLines) do
+        if l.vis ~= 1 and l.txt then lines[#lines + 1] = l.txt end
+    end
+    local all = table.concat(lines, " | ")
+    io.stderr:write("tooltip: ", all, "\n")
+    local want = require("markers").BY_ID[target.id].name:gsub("s$", "")
+    assert(all:find(want, 1, true), "tooltip should name what is under the cursor, got: " .. all)
+    mouse.X, mouse.Y = 10, 1000
+    step(2)
+    assert(not render.state.tipOn, "tooltip should hide away from icons")
+    mouse.X, mouse.Y = sx, sy
+end
 render.state.moveBtn.w.__pressed = true
 mouse.X, mouse.Y = 1700, 150; step(1)
 mouse.X, mouse.Y = 300, 900; step(3)

@@ -199,6 +199,19 @@ function M.tick(pc, cfg, config)
     return true
 end
 
+-- cursor for the hover tooltip: map-local and viewport positions, or nil
+-- while dragging (a tooltip under a moving map is just noise)
+function M.hoverPoint(pc, cfg)
+    if not M.active or drag ~= nil or pc == nil then return nil end
+    local mx, my = mouse(pc)
+    local vw, vh = viewport(pc)
+    if not (mx and vw) then return nil end
+    local x, y = topLeft(cfg, vw, vh)
+    local lx, ly = mx - x, my - y
+    if lx < -20 or ly < -20 or lx > cfg.size + 20 or ly > cfg.size + 20 then return nil end
+    return lx, ly, mx, my, vw, vh
+end
+
 -- scroll wheel, read from the controller's input state each tick
 local KEY_UP, KEY_DOWN
 local function rJust(pc, k) return pc:WasInputKeyJustPressed(k) end

@@ -280,6 +280,7 @@ local function poolSize(cfg)
     return math.floor(cfg.maxPalIcons) + 140
 end
 local LABELS = 12   -- distance labels for pinned markers
+local TIP_LINES = 8 -- groups listed in the hover tooltip (then "+N more")
 
 -- font size scaled by the text size setting (fonts are set at build)
 local function fs(cfg, base) return math.max(6, math.floor(base * cfg.textScale + 0.5)) end
@@ -519,6 +520,28 @@ function M.build(pc, cfg, dir)
     S.hint = newText(root, 5, fs(cfg, 10))
     show(S.hint, false)
 
+    -- hover tooltip (edit mode): a dark box with one line per group
+    S.tip = add(root, new("Border"), 200)
+    if S.tip then
+        pcall(rAutoSize, S.tip.s, true)
+        color({ 0.03, 0.02, 0.08 }, 0.92); pcall(rBrushColor, S.tip.w)
+        pcall(function() S.tip.w:SetPadding({ Left = 12, Top = 8, Right = 12, Bottom = 8 }) end)
+        local vb = new("VerticalBox")
+        pcall(function() S.tip.w:SetContent(vb) end)
+        S.tipLines = {}
+        for i = 1, TIP_LINES + 1 do
+            local t = new("TextBlock")
+            if t and vb then
+                pcall(function() vb:AddChildToVerticalBox(t) end)
+                local tr = rec(t, nil)
+                pcall(rFontSize, t, fs(cfg, i == 1 and 14 or 13))
+                pcall(rShadow, t)
+                S.tipLines[i] = tr
+            end
+        end
+        show(S.tip, false)
+    end
+
     -- below the game's HUD (z 0), so quest trackers and prompts always
     -- draw over the map rather than under it
     guard.get(function() widget:AddToViewport(Z_NORMAL) end)
@@ -720,7 +743,17 @@ end
 
 -- one marker at world (x, y). Returns nothing; draws, pins or skips it
 -- according to its type's settings.
-local function marker(m, look, x, y, ang, half, r, round, scale, rot, px, py, sz, alpha)
+-- what was drawn where, for the edit-mode hover tooltip (only filled while
+-- editing; entries are reused, nothing is allocated per frame after warm-up)
+local hits, hitN = {}, 0
+local function hit(cx, cy, sz, id, name, d2)
+    hitN = hitN + 1
+    local h = hits[hitN]
+    if not h then h = {}; hits[hitN] = h end
+    h.x, h.y, h.r, h.id, h.name, h.d = cx, cy, sz / 2, id, name, math.sqrt(d2)
+end
+
+local function marker(m, look, x, y, ang, half, r, round, scale, rot, px, py, sz, alpha, id, name)
     local wx, wy = x - px, y - py
     local d2 = wx * wx + wy * wy
     if m.range > 0 and d2 > (m.range * 100) ^ 2 then return end
@@ -732,13 +765,27 @@ local function marker(m, look, x, y, ang, half, r, round, scale, rot, px, py, sz
     else inside = math.abs(dx) <= lim and math.abs(dy) <= lim end
     if inside then
         put(look.tex, half + dx, half + dy, sz, ang, m.color, alpha or 1.0, look.badge, m.color)
+        if S.editing and id then hit(half + dx, half + dy, sz, id, name, d2) end
     elseif m.pin then
         local ext = round and math.sqrt(dx * dx + dy * dy) or math.max(math.abs(dx), math.abs(dy))
         local f = lim / ext
         local cx, cy = half + dx * f, half + dy * f
         put(look.tex, cx, cy, sz * 0.85, ang, m.color, 0.75, look.badge, m.color)
         if m.label then label(cx, cy, half, sz, math.sqrt(d2), m.color) end
+        if S.editing and id then hit(cx, cy, sz * 0.85, id, name, d2) end
     end
+end
+
+-- "BP_PinkCat_C_2147" -> "Pink Cat" (the game's internal species name)
+local speciesCache = {}
+local function species(n)
+    if not n then return nil end
+    local c = speciesCache[n]
+    if c then return c end
+    local s = n:match("^BP_(.-)_C_%d+$") or n:match("^BP_(.-)_C$") or n:match("^(.-)_C_%d+$") or n
+    s = s:gsub("^BOSS_", ""):gsub("_", " "):gsub("(%l)(%u)", "%1 %2")
+    speciesCache[n] = s
+    return s
 end
 
 function M.update(cfg, src, now)
@@ -814,6 +861,7 @@ function M.update(cfg, src, now)
     local is = cfg.iconScale
 
     labelsUsed = 0
+    hitN = 0
     local poi = cfg.poiIconSize * is
     local M_ = cfg.markers
 
@@ -826,7 +874,8 @@ function M.update(cfg, src, now)
         local look = S.cat.players
         for i = 1, #src.players do
             local q = src.players[i]
-            marker(pm, look, q.x, q.y, q.yaw + rot, half, r, round, scale, rot, px, py, mem)
+            marker(pm, look, q.x, q.y, q.yaw + rot, half, r, round, scale, rot, px, py, mem,
+                nil, "players", nil)
         end
     end
 
@@ -841,7 +890,7 @@ function M.update(cfg, src, now)
                 for i = 1, #list do
                     local q = list[i]
                     local lk = (q.icon and icons and icons[q.icon]) or look
-                    marker(m, lk, q.x, q.y, 0, half, r, round, scale, rot, px, py, sz)
+                    marker(m, lk, q.x, q.y, 0, half, r, round, scale, rot, px, py, sz, nil, c.id, nil)
                 end
             end
         end
@@ -862,9 +911,11 @@ function M.update(cfg, src, now)
             local x = q.x0 + (q.x - q.x0) * t
             local y = q.y0 + (q.y - q.y0) * t
             if q.kind == "alpha" then
-                marker(m, S.cat.alpha, x, y, 0, half, r, round, scale, rot, px, py, poi * m.size)
+                marker(m, S.cat.alpha, x, y, 0, half, r, round, scale, rot, px, py, poi * m.size,
+                    nil, id, S.editing and species(q.name) or nil)
             else
-                marker(m, S.cat[id], x, y, 0, half, r, round, scale, rot, px, py, dot * m.size)
+                marker(m, S.cat[id], x, y, 0, half, r, round, scale, rot, px, py, dot * m.size,
+                    nil, id, S.editing and species(q.name) or nil)
             end
         end
     end
@@ -920,6 +971,91 @@ function M.update(cfg, src, now)
     end
 end
 
+-- -------------------------------------------------------------------
+-- hover tooltip (edit mode)
+-- -------------------------------------------------------------------
+local function lighten(c) return { 0.45 + 0.55 * c[1], 0.45 + 0.55 * c[2], 0.45 + 0.55 * c[3] } end
+local lightCache = setmetatable({}, { __mode = "k" })
+
+-- lx, ly: cursor in map-local UI units; vx, vy: cursor in viewport UI
+-- units; vw, vh: viewport size in UI units. nil hides the tooltip.
+function M.hover(cfg, lx, ly, vx, vy, vw, vh)
+    if not (S.tip and S.tipLines) then return end
+    if not lx then
+        if S.tipOn then show(S.tip, false); S.tipOn = false end
+        return
+    end
+    -- everything under the cursor or close to it: stacked icons count
+    -- together, and a slightly generous reach means no pixel hunting
+    local pad = 6 * cfg.iconScale
+    local groups, order = {}, {}
+    for i = 1, hitN do
+        local h = hits[i]
+        local dx, dy = h.x - lx, h.y - ly
+        local reach = h.r + pad
+        if dx * dx + dy * dy <= reach * reach then
+            local key = h.id .. "|" .. (h.name or "")
+            local g = groups[key]
+            if not g then
+                g = { id = h.id, name = h.name, n = 0, lo = h.d, hi = h.d }
+                groups[key] = g
+                order[#order + 1] = g
+            end
+            g.n = g.n + 1
+            if h.d < g.lo then g.lo = h.d end
+            if h.d > g.hi then g.hi = h.d end
+        end
+    end
+    if #order == 0 then
+        if S.tipOn then show(S.tip, false); S.tipOn = false end
+        return
+    end
+    table.sort(order, function(a, b) return a.lo < b.lo end)
+
+    local KIND = { wildPals = "wild", ownPals = "yours", rarePals = "rare", alpha = "alpha" }
+    for i = 1, TIP_LINES + 1 do
+        local l = S.tipLines[i]
+        local g = order[i]
+        if l then
+            if i == TIP_LINES + 1 and #order > TIP_LINES then
+                text(l, string.format("+%d more", #order - TIP_LINES))
+                local c = { 0.75, 0.73, 0.88 }
+                if l.col ~= "more" then color(c, 1); pcall(rTextColor, l.w); l.col = "more" end
+                show(l, true)
+            elseif g and i <= TIP_LINES then
+                local c = markers.BY_ID[g.id]
+                local what = g.name and (KIND[g.id] and string.format("%s (%s)", g.name, KIND[g.id]) or g.name)
+                if not what then
+                    -- "Field bosses" -> "Field boss" for one; plural for several
+                    what = g.n > 1 and c.name or (c.name:gsub("sses$", "ss"):gsub("s$", ""))
+                    if g.id == "players" and g.n == 1 then what = "Player" end
+                end
+                local count = g.n > 1 and string.format("  x%d", g.n) or ""
+                local dist = (g.hi - g.lo < 500) and fmtDist(g.lo)
+                    or (fmtDist(g.lo) .. " - " .. fmtDist(g.hi))
+                text(l, string.format("%s%s   %s", what, count, dist))
+                local mc = cfg.markers[g.id].color
+                local lc = lightCache[mc]
+                if not lc then lc = lighten(mc); lightCache[mc] = lc end
+                if l.col ~= lc then color(lc, 1); pcall(rTextColor, l.w); l.col = lc end
+                show(l, true)
+            else
+                show(l, false)
+            end
+        end
+    end
+
+    -- beside the cursor, flipped toward the screen centre so it never
+    -- runs off an edge
+    local right, below = vx < vw * 0.6, vy < vh * 0.6
+    pcall(rAlign, S.tip.s, right and 0 or 1, below and 0 or 1)
+    pos(S.tip, vx + (right and 22 or -14), vy + (below and 22 or -14))
+    if not S.tipOn then show(S.tip, true); S.tipOn = true end
+end
+
+-- for tests
+function M.hitList() return hits, hitN end
+
 function M.toast(msg, now, seconds)
     if not S.toast then return end
     text(S.toast, msg)
@@ -938,6 +1074,7 @@ end
 
 function M.setEditing(on, cfg)
     S.editing = on
+    if not on then M.hover(cfg, nil) end
     S.layoutKey = nil
     -- While editing, sit above the HUD so no HUD layer can take the clicks,
     -- and let children (the move button and grip) be hit-tested. Applied
