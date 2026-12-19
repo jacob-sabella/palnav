@@ -46,6 +46,72 @@ local function call(obj, fn, variants)
     return false, last
 end
 
+-- Scene captures come back with alpha 0 unless the engine keeps alpha
+-- through post-processing, and the map's Image draws with alpha. So while
+-- the camera is on, r.PostProcessing.PropagateAlpha is switched on; the
+-- player's own value is put back when the camera goes away.
+local CVAR = "r.PostProcessing.PropagateAlpha"
+local savedAlpha = nil   -- the value before PalNav changed it
+
+local function ksl() return cls("/Script/Engine.Default__KismetSystemLibrary") end
+
+local function cvarInt(name)
+    local k = ksl()
+    if not k then return nil end
+    local ok, v = pcall(function() return k:GetConsoleVariableIntValue(name) end)
+    if ok and type(v) == "number" then return v end
+    return nil
+end
+
+local function console(world, cmd)
+    local k = ksl()
+    if not k then return false end
+    local ok, err = call(k, "ExecuteConsoleCommand", { { world, cmd, nil, n = 3 } })
+    if not ok then guard.log("terrain camera: console command failed: " .. tostring(err)) end
+    return ok
+end
+
+local function alphaOn(world)
+    if savedAlpha ~= nil then return end
+    local before = cvarInt(CVAR)
+    if before == nil then
+        guard.log("terrain camera: " .. CVAR .. " not readable here")
+        return
+    end
+    if before ~= 0 then
+        savedAlpha = false   -- already on; nothing to restore
+        guard.log(string.format("terrain camera: %s already %d", CVAR, before))
+        return
+    end
+    console(world, CVAR .. " 1")
+    local after = cvarInt(CVAR)
+    guard.log(string.format("terrain camera: %s %d -> %s", CVAR, before, tostring(after)))
+    savedAlpha = before
+end
+
+local function alphaRestore()
+    if savedAlpha == nil then return end
+    if savedAlpha ~= false then
+        local world = nil
+        pcall(function()
+            local pcs = FindAllOf("PlayerController")
+            if pcs and pcs[1] then world = pcs[1]:GetWorld() end
+        end)
+        if world then
+            console(world, CVAR .. " " .. tostring(savedAlpha))
+            guard.log(string.format("terrain camera: %s back to %d", CVAR, savedAlpha))
+        end
+    end
+    savedAlpha = nil
+end
+
+-- give up until the switch is flipped or the world changes, and put the
+-- engine setting back
+local function fail()
+    C.failed = true
+    alphaRestore()
+end
+
 local function share(a)
     if ModRef then pcall(function() ModRef:SetSharedVariable(SHARED, a) end) end
 end
@@ -74,6 +140,7 @@ end
 -- forget a failure: the switch was flipped or the world changed
 function M.reset()
     M.destroy()
+    alphaRestore()
     C.failed, C.bad = nil, nil
 end
 
@@ -125,19 +192,20 @@ function M.ensure(pc, cfg)
     M.destroy()
     local world = guard.get(function() return pc:GetWorld() end)
     if not world then return false end
+    alphaOn(world)
     local rt = makeTarget(world, cfg.cameraRes)
-    if not rt then C.failed = true; return false end
+    if not rt then fail(); return false end
     local actor, err = spawn(world, 0, 0, HEIGHT)
     if not actor then
         guard.log("terrain camera: could not spawn the capture actor: " .. tostring(err))
-        C.failed = true
+        fail()
         return false
     end
     local comp = guard.get(function() return actor.CaptureComponent2D end)
     if not guard.alive(comp) then
         pcall(function() actor:K2_DestroyActor() end)
         guard.log("terrain camera: no capture component")
-        C.failed = true
+        fail()
         return false
     end
     local ok, err2 = pcall(function()
@@ -150,7 +218,7 @@ function M.ensure(pc, cfg)
     if not ok or target == nil then
         pcall(function() actor:K2_DestroyActor() end)
         guard.log("terrain camera: setup failed: " .. tostring(err2 or "render target not taken"))
-        C.failed = true
+        fail()
         return false
     end
     -- nice to have; older builds may not have them
@@ -220,8 +288,9 @@ function M.update(now, cfg, p)
     if C.bad and C.bad[look] then look = (look == FLAT) and LIT or FLAT end
     if C.bad and C.bad[look] then
         guard.log("terrain camera: both looks draw transparent here, turning it off")
-        C.failed = true
+        fail()
         M.destroy()
+        alphaRestore()
         return nil
     end
     if C.look ~= look then
@@ -251,7 +320,7 @@ function M.update(now, cfg, p)
             end
         else
             guard.log("terrain camera: capture failed, turning it off: " .. tostring(err))
-            C.failed = true
+            fail()
             M.destroy()
             return nil
         end

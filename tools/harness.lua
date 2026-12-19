@@ -237,9 +237,18 @@ krl.CreateRenderTarget2D = strict(6, "CreateRenderTarget2D", function(_, w, x, y
     return newObj("RT_" .. x)
 end)
 local pixelAlpha = { [7] = 255, [2] = 255 }   -- per capture source
+cvars = { ["r.PostProcessing.PropagateAlpha"] = 0 }
+local ksl = newObj("Default__KismetSystemLibrary")
+ksl.GetConsoleVariableIntValue = function(_, name) calls = calls + 1; return cvars[name] or 0 end
+ksl.ExecuteConsoleCommand = strict(3, "ExecuteConsoleCommand", function(_, w, cmd)
+    local k, v = cmd:match("^(%S+)%s+(%-?%d+)$")
+    if k then cvars[k] = tonumber(v) end
+end)
 krl.ReadRenderTargetPixel = strict(4, "ReadRenderTargetPixel", function()
     local src = camActors[#camActors] and camActors[#camActors].CaptureComponent2D.CaptureSource
-    return { R = 90, G = 120, B = 80, A = pixelAlpha[src] or 255 }
+    -- like the real engine: no alpha unless post-processing keeps it
+    local a = cvars["r.PostProcessing.PropagateAlpha"] == 1 and (pixelAlpha[src] or 255) or 0
+    return { R = 90, G = 120, B = 80, A = a }
 end)
 local gstat = newObj("Default__GameplayStatics")
 gstat.BeginDeferredActorSpawnFromClass = strict(5, "BeginDeferredActorSpawnFromClass", function(_, w, c, tr)
@@ -263,6 +272,7 @@ function StaticFindObject(path)
     if path == "/Script/UMG.Default__WidgetLayoutLibrary" then return wll end
     if path == "/Script/Engine.Default__KismetRenderingLibrary" then return krl end
     if path == "/Script/Engine.Default__GameplayStatics" then return gstat end
+    if path == "/Script/Engine.Default__KismetSystemLibrary" then return ksl end
     if path:find("^/Game/") then return newObj("Tex:" .. path) end
     if path == "/Script/Pal.EPalLocationType" then return ltypeEnum end
     return class(path)
@@ -637,6 +647,7 @@ do
     assert(#camActors == 1 and camActors[1].__valid, "camera actor should be spawned once")
     assert(captureCount > cap0, "the camera should capture")
     local walking = captureCount - cap0
+    assert(cvars["r.PostProcessing.PropagateAlpha"] == 1, "camera on should keep alpha in renders")
     local cam = camActors[1].CaptureComponent2D
     assert(cam.ProjectionType == 1 and cam.bCaptureEveryFrame == false, "camera must be ortho, on demand")
     assert(cam.CaptureSource == 7, "flat look should capture base colour")
@@ -676,6 +687,7 @@ do
     c.liveCamera = false; c.range = 25
     step(3)
     assert(not camActors[#camActors].__valid, "switching off should destroy the camera")
+    assert(cvars["r.PostProcessing.PropagateAlpha"] == 0, "camera off should put the setting back")
     config.clamp()
     assert(c.range >= c.rangeMin, "zoom floor should return with the camera off")
 end
