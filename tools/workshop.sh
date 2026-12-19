@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Publish PalNav to the Steam Workshop with steamcmd (Linux native).
+# The page text comes from tools/workshop-description.txt (Steam BBCode).
 #
 #   STEAM_USER=<account> ./tools/workshop.sh "change note"
 #
@@ -41,6 +42,7 @@ cat > "$STAGE/item.vdf" <<EOF
   "contentfolder" "$STAGE/content"
   "previewfile" "$STAGE/content/thumbnail.png"
   $VIS_LINE
+  "description" "$(esc "$(cat tools/workshop-description.txt)")"
   "changenote" "$(esc "${NOTE:-PalNav $VERSION}")"
 }
 EOF

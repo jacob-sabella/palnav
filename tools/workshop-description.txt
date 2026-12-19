@@ -1,0 +1,40 @@
+A minimap for Palworld 1.x. It's a client-side UE4SS Lua mod and works in single player, co-op and on dedicated servers. Nothing needs installing on the server.
+
+[img]https://raw.githubusercontent.com/jacob-sabella/palnav/master/docs/screenshot.png[/img]
+
+[h2]What it shows[/h2]
+Besides you and the way you're facing, it can show:
+[list]
+[*]Your custom map markers and your guild's markers, at any distance
+[*]The quest you're tracking, death chests, supply drops and treasure maps
+[*]Other players at any distance, with their names. When players are bunched up the names shrink to two letters. They also show on the game's compass bar
+[*]Your pals, wild pals, alphas and rare pals
+[*]Bases, fast travel points, field bosses, dungeons, boss towers and enemy camps
+[/list]
+Each marker type has its own switch, range and size. Anything in range but off the map can sit on the rim with its distance next to it.
+
+The map is round or square, and either turns with the camera or stays north-up. It zooms from 8 km out to 20 m in. It hides in full-screen menus and on loading screens.
+
+[h2]Install[/h2]
+Subscribe, then in Palworld go to Options > Mod Management, enable UE4SS and PalNav, save and restart. Steam installs UE4SS Experimental (Palworld) along with it.
+
+[h2]Controls[/h2]
+[table]
+[tr][th]Key[/th][th]What it does[/th][/tr]
+[tr][td]F6[/td][td]Show or hide the map[/td][/tr]
+[tr][td]F7[/td][td]Edit mode. F7 again saves and exits[/td][/tr]
+[tr][td]F8[/td][td]Turn with the camera, or stay north-up[/td][/tr]
+[tr][td]F9[/td][td]Round or square[/td][/tr]
+[tr][td]Page Up / Page Down[/td][td]Zoom in / out[/td][/tr]
+[tr][td]F10[/td][td]Reload the settings file[/td][/tr]
+[tr][td]F11[/td][td]Settings panel[/td][/tr]
+[/table]
+
+In edit mode you can drag the map to slide it around you, move the whole minimap with the MOVE button, resize it from the corner grip, and hover over icons to see what they are. CENTER puts you back in the middle.
+
+Settings are saved in <Palworld>/Mods/PalNav.settings.lua, outside the mod's folder, so updates keep them.
+
+[h2]Problems[/h2]
+This is early, so there will be rough edges. Please open an issue on GitHub and attach <Palworld>/Mods/NativeMods/UE4SS/UE4SS.log. PalNav's lines in it start with [PalNav].
+
+Source and issues: [url=https://github.com/jacob-sabella/palnav]github.com/jacob-sabella/palnav[/url] (MIT)
