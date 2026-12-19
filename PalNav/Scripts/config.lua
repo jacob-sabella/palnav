@@ -23,7 +23,7 @@ M.defaults = {
     -- zoom: metres from the player to the map edge
     range            = 220,
     rangeMin         = 60,      -- also limited by the map texture's sharpness
-    rangeMax         = 2000,
+    rangeMax         = 8000,    -- most of the island from the middle
     zoomStep         = 1.25,    -- multiplier per zoom key press
 
     shape            = "round", -- round or square
@@ -219,7 +219,7 @@ function M.clamp()
     lim("size", 80, 2000)
     lim("rangeMin", 5, 100000)
     lim("rangeMax", v.rangeMin, 200000)
-    lim("range", v.liveCamera and math.min(v.rangeMin, 20) or v.rangeMin, v.rangeMax)
+    lim("range", v.liveCamera and math.min(v.rangeMin, 10) or v.rangeMin, v.rangeMax)
     lim("zoomStep", 1.01, 4)
     lim("opacity", 0.05, 1)
     lim("mapOpacity", 0, 1)

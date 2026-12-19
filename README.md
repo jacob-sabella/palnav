@@ -75,7 +75,7 @@ there.
 
 Off by default; switch it on in F11. At close zoom (500 m to the edge and in) a
 camera above you renders the real world looking straight down, so the ground
-stays sharp down to 20 m. It captures only when you move or zoom, at most 8
+stays sharp down to 10 m. It captures only when you move or zoom, at most 8
 times a second. **Flat** shows surface colours without lighting (cheapest, same
 by day and night); **Lit** shows the game's final image. **Detail** sets the
 render size (512, 1024 or 2048 px). Zoomed out, the world map picture is used
