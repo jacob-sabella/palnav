@@ -19,7 +19,7 @@ local panel   = require("panel")
 local uistate = require("uistate")
 local camera  = require("camera")
 
-local VERSION = "0.2.0"
+local VERSION = "0.3.0"
 
 config.load()
 local cfg = config.values
@@ -29,6 +29,12 @@ local cfg = config.values
 local function zoomFloor()
     if cfg.liveCamera and not camera.failed() then return nil end
     return render.minRange(cfg)
+end
+
+-- the camera takes over wherever the world map picture would be blurry,
+-- and at cameraMaxRange and closer
+local function cameraRange()
+    return math.max(cfg.cameraMaxRange, render.minRange(cfg) or 0)
 end
 
 local saveAt = nil
@@ -382,7 +388,7 @@ local function tick()
     -- the map is actually on screen (this point is only reached then)
     sources.camera = nil
     if cfg.liveCamera then
-        if cfg.range <= cfg.cameraMaxRange then
+        if cfg.range <= cameraRange() then
             local pcC = currentPC()
             if pcC and camera.ensure(pcC, cfg) then
                 local cx, cy, cw, rt = camera.update(now, cfg, p)
@@ -392,8 +398,8 @@ local function tick()
                 end
             end
         end
-    elseif camera.ready then
-        camera.reset()
+    elseif camera.ready or camera.failed() then
+        camera.reset()   -- switching it off and on again retries a failure
     end
 
     render.update(cfg, sources, now)

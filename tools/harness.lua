@@ -229,12 +229,18 @@ krl.CreateRenderTarget2D = strict(6, "CreateRenderTarget2D", function(_, w, x, y
     rtMade = rtMade + 1
     return newObj("RT_" .. x)
 end)
+local pixelAlpha = { [7] = 255, [2] = 255 }   -- per capture source
+krl.ReadRenderTargetPixel = strict(4, "ReadRenderTargetPixel", function()
+    local src = camActors[#camActors] and camActors[#camActors].CaptureComponent2D.CaptureSource
+    return { R = 90, G = 120, B = 80, A = pixelAlpha[src] or 255 }
+end)
 local gstat = newObj("Default__GameplayStatics")
 gstat.BeginDeferredActorSpawnFromClass = strict(5, "BeginDeferredActorSpawnFromClass", function(_, w, c, tr)
     local comp = newObj("CaptureComponent2D")
     comp.CaptureScene = function() calls = calls + 1; captureCount = captureCount + 1 end
     local a = newObj("SceneCapture2D_" .. (#camActors + 1), { CaptureComponent2D = comp })
     a.K2_DestroyActor = function(self) self.__valid = false end
+    a.GetWorld = function() return world end
     camActors[#camActors + 1] = a
     return a
 end)
@@ -607,10 +613,30 @@ do
     step(20)
     assert(captureCount == s0, "zoomed out, the camera should idle")
     assert(strip.vis == 1, "zoomed out, the camera image should hide")
+    -- a look that draws transparent falls back to the other one
+    c.range = 25
+    c.liveCamera = false; step(2); c.liveCamera = true
+    pixelAlpha[7] = 0
+    step(10, 0.033, true)
+    local last = camActors[#camActors]
+    assert(last.__valid and last.CaptureComponent2D.CaptureSource == 2,
+        "flat drawing transparent should fall back to lit")
+    -- both transparent: the camera turns itself off, the floor comes back
+    pixelAlpha[2] = 0
+    c.liveCamera = false; step(2); c.liveCamera = true
+    step(10, 0.033, true)
+    assert(not camActors[#camActors].__valid, "both looks transparent: camera should be gone")
+    local r0 = c.range
+    binds.PAGE_UP(); step(2)
+    -- switching off and on retries
+    pixelAlpha[7], pixelAlpha[2] = 255, 255
+    c.liveCamera = false; step(2); c.liveCamera = true
+    step(10, 0.033, true)
+    assert(camActors[#camActors].__valid, "toggling the camera should retry after a failure")
     -- switched off: actor destroyed, zoom floor back
     c.liveCamera = false; c.range = 25
     step(3)
-    assert(not camActors[1].__valid, "switching off should destroy the camera")
+    assert(not camActors[#camActors].__valid, "switching off should destroy the camera")
     config.clamp()
     assert(c.range >= c.rangeMin, "zoom floor should return with the camera off")
 end

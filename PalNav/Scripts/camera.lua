@@ -26,7 +26,10 @@ local C = {}   -- actor, comp, rt, res, width, x, y, at, failed
 local SHARED = "PalNav.Camera"
 
 local FLAT, LIT = 7, 2          -- ESceneCaptureSource: SCS_BaseColor, SCS_FinalColorLDR
-local HEIGHT = 25000            -- 250 m above you
+-- 1.5 km above you: an orthographic view has no perspective, so height
+-- costs nothing, and it clears any hill next to you (caves still show the
+-- ceiling: that's the world above you)
+local HEIGHT = 150000
 local ALWAYS_SPAWN = 1          -- ESpawnActorCollisionHandlingMethod::AlwaysSpawn
 
 local function cls(p) return guard.get(StaticFindObject, p) end
@@ -62,17 +65,19 @@ function M.destroy()
         pcall(function() C.actor:K2_DestroyActor() end)
     end
     share(nil)
-    local failed = C.failed
+    local failed, bad = C.failed, C.bad
     for k in pairs(C) do C[k] = nil end
-    C.failed = failed      -- a failure sticks until reset() (toggle, new world)
+    C.failed, C.bad = failed, bad   -- failures stick until reset() (toggle, new world)
     M.ready = false
 end
 
 -- forget a failure: the switch was flipped or the world changed
 function M.reset()
     M.destroy()
-    C.failed = nil
+    C.failed, C.bad = nil, nil
 end
+
+local checkAlpha   -- defined below
 
 local function makeTarget(world, res)
     local krl = cls("/Script/Engine.Default__KismetRenderingLibrary")
@@ -104,7 +109,11 @@ local function spawn(world, x, y, z)
         c.bCaptureEveryFrame = false
         c.bCaptureOnMovement = false
     end)
-    call(gs, "FinishSpawningActor", { { actor, tr }, { actor, tr, 0 } })
+    local fin, ferr = call(gs, "FinishSpawningActor", { { actor, tr }, { actor, tr, 0, n = 3 } })
+    if not fin then
+        pcall(function() actor:K2_DestroyActor() end)
+        return nil, "could not finish spawning: " .. tostring(ferr)
+    end
     return actor
 end
 
@@ -136,10 +145,17 @@ function M.ensure(pc, cfg)
         comp.TextureTarget = rt
         comp.bCaptureEveryFrame = false
         comp.bCaptureOnMovement = false
-        comp.bAlwaysPersistRenderingState = true
-        comp.bUseRayTracingIfEnabled = false
     end)
-    if not ok then guard.log("terrain camera: setup failed: " .. tostring(err2)) end
+    local target = ok and guard.get(function() return comp.TextureTarget end)
+    if not ok or target == nil then
+        pcall(function() actor:K2_DestroyActor() end)
+        guard.log("terrain camera: setup failed: " .. tostring(err2 or "render target not taken"))
+        C.failed = true
+        return false
+    end
+    -- nice to have; older builds may not have them
+    pcall(function() comp.bAlwaysPersistRenderingState = true end)
+    pcall(function() comp.bUseRayTracingIfEnabled = false end)
     pcall(function() actor:K2_SetActorRotation({ Pitch = -90.0, Yaw = 0.0, Roll = 0.0 }, true) end)
     C.actor, C.comp, C.rt, C.res = actor, comp, rt, cfg.cameraRes
     C.look = nil
@@ -157,6 +173,40 @@ function M.coverage(cfg)
     return cfg.range * 100 * 2 * k * 1.05
 end
 
+-- Some capture sources leave the alpha channel at 0, and the map's Image
+-- draws with alpha, so the picture would be invisible. Read a few pixels
+-- once per look (a one-off wait for the GPU) and mark the look bad if they
+-- are all transparent.
+checkAlpha = function(look)
+    local krl = cls("/Script/Engine.Default__KismetRenderingLibrary")
+    local world = guard.get(function() return C.actor:GetWorld() end)
+    if not (krl and world) then return true end
+    local res, seen, clear = C.res, 0, 0
+    for _, f in ipairs({ { 0.5, 0.5 }, { 0.25, 0.3 }, { 0.75, 0.7 } }) do
+        local ok, px = pcall(function()
+            return krl:ReadRenderTargetPixel(world, C.rt, math.floor(res * f[1]), math.floor(res * f[2]))
+        end)
+        if ok and px ~= nil then
+            local a = guard.get(function() return px.A end)
+            if a ~= nil then
+                seen = seen + 1
+                if a < 16 then clear = clear + 1 end
+            end
+        end
+    end
+    if seen > 0 and clear == seen then
+        C.bad = C.bad or {}
+        C.bad[look] = true
+        guard.log(string.format("terrain camera: %s look draws transparent here, trying the other",
+            look == FLAT and "flat" or "lit"))
+        C.look, C.at = nil, nil
+        return false
+    end
+    guard.log(string.format("terrain camera: %s look ok (%d/%d pixels opaque)",
+        look == FLAT and "flat" or "lit", seen - clear, seen))
+    return true
+end
+
 -- capture if needed. Returns the capture's centre and width in world
 -- units, or nil when there is nothing to show.
 function M.update(now, cfg, p)
@@ -165,6 +215,15 @@ function M.update(now, cfg, p)
         return nil
     end
     local look = cfg.cameraLook == "lit" and LIT or FLAT
+    -- a look whose pixels came out transparent (see checkAlpha) falls back
+    -- to the other one; if both did, the camera is off
+    if C.bad and C.bad[look] then look = (look == FLAT) and LIT or FLAT end
+    if C.bad and C.bad[look] then
+        guard.log("terrain camera: both looks draw transparent here, turning it off")
+        C.failed = true
+        M.destroy()
+        return nil
+    end
     if C.look ~= look then
         pcall(function() C.comp.CaptureSource = look end)
         C.look = look
@@ -184,6 +243,11 @@ function M.update(now, cfg, p)
         if ok then
             C.x, C.y, C.width, C.at = p.x, p.y, width, now
             C.captures = (C.captures or 0) + 1
+            C.checked = C.checked or {}
+            if not C.checked[look] then
+                C.checked[look] = true
+                if not checkAlpha(look) then return nil end
+            end
         else
             guard.log("terrain camera: capture failed, turning it off: " .. tostring(err))
             C.failed = true
