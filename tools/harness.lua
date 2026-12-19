@@ -215,6 +215,31 @@ krl.ImportFileAsTexture2D = function(_, w, path)
     return newObj("Tex:" .. path)
 end
 
+-- engine pieces for the live terrain camera; argument counts are strict,
+-- as UE4SS is with real UFunctions (5.1 signatures)
+local captureCount, rtMade, camActors = 0, 0, {}
+local function strict(n, name, f)
+    return function(self, ...)
+        calls = calls + 1
+        if select("#", ...) ~= n then error(name .. " expects " .. n .. " args, got " .. select("#", ...)) end
+        return f(self, ...)
+    end
+end
+krl.CreateRenderTarget2D = strict(6, "CreateRenderTarget2D", function(_, w, x, y)
+    rtMade = rtMade + 1
+    return newObj("RT_" .. x)
+end)
+local gstat = newObj("Default__GameplayStatics")
+gstat.BeginDeferredActorSpawnFromClass = strict(5, "BeginDeferredActorSpawnFromClass", function(_, w, c, tr)
+    local comp = newObj("CaptureComponent2D")
+    comp.CaptureScene = function() calls = calls + 1; captureCount = captureCount + 1 end
+    local a = newObj("SceneCapture2D_" .. (#camActors + 1), { CaptureComponent2D = comp })
+    a.K2_DestroyActor = function(self) self.__valid = false end
+    camActors[#camActors + 1] = a
+    return a
+end)
+gstat.FinishSpawningActor = strict(2, "FinishSpawningActor", function(_, a) return a end)
+
 -- ---------------------------------------------------------------
 -- UE4SS globals
 -- ---------------------------------------------------------------
@@ -224,6 +249,7 @@ function StaticFindObject(path)
     if path == "/Script/UMG.Default__WidgetBlueprintLibrary" then return wbl end
     if path == "/Script/UMG.Default__WidgetLayoutLibrary" then return wll end
     if path == "/Script/Engine.Default__KismetRenderingLibrary" then return krl end
+    if path == "/Script/Engine.Default__GameplayStatics" then return gstat end
     if path:find("^/Game/") then return newObj("Tex:" .. path) end
     if path == "/Script/Pal.EPalLocationType" then return ltypeEnum end
     return class(path)
@@ -490,12 +516,13 @@ do
         b.__pressed = false; b.__hovered = true; step(1)
         b.__hovered = false
     end
-    -- buttons: move, close, 6 steppers (x2), shape (x2), rotate, menus = 18;
+    -- buttons: move, close, 6 steppers (x2), shape (x2), rotate, menus = 18,
+    -- camera toggle 19, look 20-21, detail 22-24;
     -- then seven per marker type in markers.LIST order
     local LIST = require("markers").LIST
     local function markerBtn(id, which)
         for k, c in ipairs(LIST) do
-            if c.id == id then return 18 + (k - 1) * 7 + which end
+            if c.id == id then return 24 + (k - 1) * 7 + which end
         end
     end
     local cfgv = function() return require("config").values end
@@ -553,10 +580,45 @@ do
     assert(clash, "a game binding on F11 should be reported")
 end
 
+-- live terrain camera: off by default; on, it spawns one capture actor,
+-- captures on demand only, lets you zoom closer, and goes away when off
+do
+    local c = config.values
+    assert(#camActors == 0, "the camera must not exist while switched off")
+    c.liveCamera = true; c.range = 25; config.clamp()
+    assert(c.range == 25, "with the camera on, 25 m zoom should be allowed, got " .. c.range)
+    local cap0 = captureCount
+    step(30, 0.033, true)   -- walking
+    assert(#camActors == 1 and camActors[1].__valid, "camera actor should be spawned once")
+    assert(captureCount > cap0, "the camera should capture")
+    local walking = captureCount - cap0
+    local cam = camActors[1].CaptureComponent2D
+    assert(cam.ProjectionType == 1 and cam.bCaptureEveryFrame == false, "camera must be ortho, on demand")
+    assert(cam.CaptureSource == 7, "flat look should capture base colour")
+    local strip = render.state.strips[1].c
+    assert(strip and strip.vis ~= 1, "the camera image should show on the map")
+    local s0 = captureCount
+    step(60)                -- standing still for 2 s
+    io.stderr:write(string.format("camera: %d captures in 1 s walking, %d in 2 s standing\n",
+        walking, captureCount - s0))
+    assert(captureCount - s0 <= 1, "standing still should not keep capturing")
+    -- zoomed out past its range: idle and hidden
+    c.range = 900; s0 = captureCount
+    step(20)
+    assert(captureCount == s0, "zoomed out, the camera should idle")
+    assert(strip.vis == 1, "zoomed out, the camera image should hide")
+    -- switched off: actor destroyed, zoom floor back
+    c.liveCamera = false; c.range = 25
+    step(3)
+    assert(not camActors[1].__valid, "switching off should destroy the camera")
+    config.clamp()
+    assert(c.range >= c.rangeMin, "zoom floor should return with the camera off")
+end
+
 -- hot reload: a second copy of the mod must remove the first one's widget
 local oldWidget = render.state.widget
 assert(shared["PalNav.Widget"] == oldWidget, "widget not shared")
-for _, m in ipairs({ "main", "render", "sources", "config", "edit", "options", "map", "guard", "panel", "markers", "uistate" }) do
+for _, m in ipairs({ "main", "render", "sources", "config", "edit", "options", "map", "guard", "panel", "markers", "uistate", "camera" }) do
     package.loaded[m] = nil
 end
 local removed = false

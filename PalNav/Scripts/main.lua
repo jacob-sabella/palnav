@@ -17,11 +17,19 @@ local edit    = require("edit")
 local options = require("options")
 local panel   = require("panel")
 local uistate = require("uistate")
+local camera  = require("camera")
 
 local VERSION = "0.2.0"
 
 config.load()
 local cfg = config.values
+
+-- closest zoom: the map texture's sharpness limit, unless the live camera
+-- is supplying the detail
+local function zoomFloor()
+    if cfg.liveCamera and not camera.failed() then return nil end
+    return render.minRange(cfg)
+end
 
 local saveAt = nil
 local function dirty() saveAt = os.clock() + 1.5 end
@@ -76,7 +84,7 @@ end
 local function zoom(f)
     cfg.range = cfg.range * f
     config.clamp()
-    local floor = render.minRange(cfg)
+    local floor = zoomFloor()
     local limit = false
     if floor and cfg.range < floor then cfg.range = floor; limit = true end
     changed("range")
@@ -149,6 +157,7 @@ local ACTIONS = {
         cfg = config.values
         if config.upgraded then config.save(); config.upgraded = nil end
         sources.sweepNext = 0
+        camera.reset()
         render.destroy()
         guard.log("settings reloaded")
         toast("Settings reloaded")
@@ -246,6 +255,7 @@ local function setShown(on)
 end
 
 local recovered = false
+local camTable = {}
 
 -- Edit mode: mouse drag, grip resize and scroll zoom. Runs every frame when
 -- UE4SS offers LoopInGameThreadAfterFrames (smooth dragging, no missed wheel
@@ -273,7 +283,7 @@ local function panelStep()
     if not ch then return end
     config.clamp()
     if ch.zoom then
-        local floor = render.minRange(cfg)
+        local floor = zoomFloor()
         if floor and cfg.range < floor then cfg.range = floor end
         options.sync(cfg, "range")
     end
@@ -293,6 +303,7 @@ local function tick()
         recovered = true
         render.removeLeftover()
         panel.removeLeftover()
+        camera.removeLeftover()
         edit.recover(currentPC())
     end
 
@@ -343,7 +354,7 @@ local function tick()
     end
     map.calibrate(now)
 
-    local floor = render.minRange(cfg)
+    local floor = zoomFloor()
     if floor and cfg.range < floor - 0.5 then cfg.range = floor end
 
     if not keysChecked and now > 5 then
@@ -357,6 +368,24 @@ local function tick()
         setShown(false)
         if saveAt and now >= saveAt and not edit.active then config.save(); saveAt = nil end
         return
+    end
+
+    -- live terrain camera: only when on, zoomed in past its limit, and
+    -- the map is actually on screen (this point is only reached then)
+    sources.camera = nil
+    if cfg.liveCamera then
+        if cfg.range <= cfg.cameraMaxRange then
+            local pcC = currentPC()
+            if pcC and camera.ensure(pcC, cfg) then
+                local cx, cy, cw, rt = camera.update(now, cfg, p)
+                if cx then
+                    camTable.x, camTable.y, camTable.width, camTable.rt = cx, cy, cw, rt
+                    sources.camera = camTable
+                end
+            end
+        end
+    elseif camera.ready then
+        camera.reset()
     end
 
     render.update(cfg, sources, now)
@@ -379,6 +408,7 @@ local function safeTick() guard.try("tick", tick) end
 -- world changes: drop every reference before the old world goes away
 -- -------------------------------------------------------------------
 local function onWorldChange()
+    camera.reset()
     guard.try("world change", function()
         edit.active = false
         render.destroy()
