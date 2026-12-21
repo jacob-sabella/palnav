@@ -72,7 +72,7 @@ M.defaults = {
     staticInterval   = 8.0,
 
     welcomed         = false,   -- the first-run hint has been shown
-    debug            = false,
+    debug            = false,   -- extra logging; runs the GC test every minute
 }
 
 -- Values that were defaults in earlier versions. A settings file from

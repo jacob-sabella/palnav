@@ -159,8 +159,30 @@ local function vis(r, v)
 end
 local function show(r, on) vis(r, on and VIS.hitTestInvisible or VIS.collapsed) end
 local function brush(r, t)
-    if r and t and r.tex ~= t then
+    if r and t and r.tex ~= t and guard.alive(t) then
         if pcall(rBrush, r.w, t) then r.tex = t end
+    end
+end
+
+-- Keep a texture alive for as long as the minimap exists. Lua references
+-- are invisible to Unreal's garbage collector: a texture PalNav loaded
+-- (imported PNGs, game icons pulled in with LoadAsset) was only held by
+-- whichever Image happened to show it. Once no marker of that kind was on
+-- the map, the GC freed it, and the next SetBrushFromTexture handed Slate
+-- a dangling pointer. The game crashed while drawing it (IsA on a freed
+-- object, EXCEPTION_ACCESS_VIOLATION reading 0x38). A collapsed Image per
+-- texture inside our own widget tree is a reference the GC can see.
+local function keep(t, key)
+    if not (t and S.root) then return end
+    S.kept = S.kept or {}
+    if S.kept[key] then return end
+    -- every texture is listed for the GC test (M.gcTest), kept or not
+    S.loaded = S.loaded or {}
+    S.loaded[#S.loaded + 1] = { key = key, t = t }
+    local r = add(S.root, new("Image"), 0)
+    if r then
+        vis(r, VIS.collapsed)
+        if pcall(rBrush, r.w, t) then S.kept[key] = true end
     end
 end
 -- colour as a table identity; callers pass long-lived tables
@@ -185,7 +207,7 @@ local function gameTexture(path)
         guard.get(LoadAsset, path)   -- synchronous: build() only
         t = guard.get(StaticFindObject, path)
     end
-    if guard.alive(t) then return t end
+    if guard.alive(t) then keep(t, path); return t end
     return nil
 end
 
@@ -216,7 +238,7 @@ local function fileTexture(name, dir, world)
     if lib == nil then return nil end
     local path = dir .. "../icons/" .. name
     local t = guard.get(function() return lib:ImportFileAsTexture2D(world, path) end)
-    if guard.alive(t) then return t end
+    if guard.alive(t) then keep(t, path); return t end
     guard.log("could not load " .. path)
     return nil
 end
@@ -973,8 +995,45 @@ local function species(n)
     return s
 end
 
+-- GC test (debug = true; runs by itself, see M.update): force a full garbage collection, then
+-- after 2 s report which of PalNav's textures the GC freed. With the
+-- keep-alive in place none should be. Without it (0.4.0) the ones no
+-- Image was showing at the time went, which is what crashed the game.
+local ksl
+function M.gcTest(now)
+    if not S.built then return "minimap not built" end
+    if not guard.alive(ksl) then ksl = guard.get(StaticFindObject, "/Script/Engine.Default__KismetSystemLibrary") end
+    if not ksl or not pcall(function() ksl:CollectGarbage() end) then
+        return "could not ask for a garbage collection"
+    end
+    S.gcCheckAt = now + 2.0
+    guard.log(string.format("GC test: collection requested; checking %d textures in 2 s",
+        #(S.loaded or {})))
+    return "GC test running..."
+end
+
+local function gcCheck(now)
+    if not S.gcCheckAt or now < S.gcCheckAt then return end
+    S.gcCheckAt = nil
+    local dead = {}
+    for _, e in ipairs(S.loaded or {}) do
+        if not guard.alive(e.t) then dead[#dead + 1] = e.key:match("([^/]+)$") or e.key end
+    end
+    local n = #(S.loaded or {})
+    guard.log(string.format("GC test: %d of %d textures freed%s", #dead, n,
+        #dead > 0 and (": " .. table.concat(dead, ", ")) or ""))
+    M.toast(string.format("GC test: %d of %d textures freed", #dead, n), now, 6)
+end
+
 function M.update(cfg, src, now)
     if not S.built then return end
+    -- debug: run the GC test by itself, 20 s after the map is built, then
+    -- once a minute (a rebuild, e.g. F10, starts the count again)
+    if cfg.debug then
+        if not S.gcAutoAt then S.gcAutoAt = now + 20 end
+        if now >= S.gcAutoAt then S.gcAutoAt = now + 60; M.gcTest(now) end
+    end
+    gcCheck(now)
     -- the DPI scale changes with the window size; a change rebuilds the
     -- widget at the matching art resolution (see needsRebuild)
     if now >= (S.dpiAt or 0) then
